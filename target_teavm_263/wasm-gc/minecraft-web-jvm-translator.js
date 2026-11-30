@@ -1250,7 +1250,11 @@
 		}
 	}
 
-	function makeStaticInvoker(found, nArgs) {
+	function isBoolRetDesc(d) {
+		return !!d && d.length >= 2 && d.charCodeAt(d.length - 1) === 90 && d.charCodeAt(d.length - 2) === 41;
+	}
+
+	function makeStaticInvoker(found, nArgs, isBoolRet) {
 		const fn = found.fn;
 		if (fn.__isCompiled) {
 			if (nArgs <= 7 && fn.__direct) return fn.__direct;
@@ -1274,20 +1278,35 @@
 			return inv;
 		}
 		const owner = found.owner;
-		const cacheKey = (nArgs <= 7 ? nArgs : 99);
+		const coerceBool = !!(isBoolRet && !fn._jvmBool);
+		const cacheKey = (nArgs <= 7 ? nArgs : 99) + (coerceBool ? 100 : 0);
 		let nc = fn.__natStaticInv;
 		if (nc && nc.owner === owner && nc[cacheKey]) return nc[cacheKey];
 		let inv;
-		switch (nArgs) {
-			case 0: inv = function (_r) { return fn.call(owner); }; break;
-			case 1: inv = function (_r, a0) { return fn.call(owner, a0); }; break;
-			case 2: inv = function (_r, a0, a1) { return fn.call(owner, a0, a1); }; break;
-			case 3: inv = function (_r, a0, a1, a2) { return fn.call(owner, a0, a1, a2); }; break;
-			case 4: inv = function (_r, a0, a1, a2, a3) { return fn.call(owner, a0, a1, a2, a3); }; break;
-			case 5: inv = function (_r, a0, a1, a2, a3, a4) { return fn.call(owner, a0, a1, a2, a3, a4); }; break;
-			case 6: inv = function (_r, a0, a1, a2, a3, a4, a5) { return fn.call(owner, a0, a1, a2, a3, a4, a5); }; break;
-			case 7: inv = function (_r, a0, a1, a2, a3, a4, a5, a6) { return fn.call(owner, a0, a1, a2, a3, a4, a5, a6); }; break;
-			default: inv = function (_r, arr) { return fn.apply(owner, arr); }; break;
+		if (coerceBool) {
+			switch (nArgs) {
+				case 0: inv = function (_r) { return fn.call(owner) ? 1 : 0; }; break;
+				case 1: inv = function (_r, a0) { return fn.call(owner, a0) ? 1 : 0; }; break;
+				case 2: inv = function (_r, a0, a1) { return fn.call(owner, a0, a1) ? 1 : 0; }; break;
+				case 3: inv = function (_r, a0, a1, a2) { return fn.call(owner, a0, a1, a2) ? 1 : 0; }; break;
+				case 4: inv = function (_r, a0, a1, a2, a3) { return fn.call(owner, a0, a1, a2, a3) ? 1 : 0; }; break;
+				case 5: inv = function (_r, a0, a1, a2, a3, a4) { return fn.call(owner, a0, a1, a2, a3, a4) ? 1 : 0; }; break;
+				case 6: inv = function (_r, a0, a1, a2, a3, a4, a5) { return fn.call(owner, a0, a1, a2, a3, a4, a5) ? 1 : 0; }; break;
+				case 7: inv = function (_r, a0, a1, a2, a3, a4, a5, a6) { return fn.call(owner, a0, a1, a2, a3, a4, a5, a6) ? 1 : 0; }; break;
+				default: inv = function (_r, arr) { return fn.apply(owner, arr) ? 1 : 0; }; break;
+			}
+		} else {
+			switch (nArgs) {
+				case 0: inv = function (_r) { return fn.call(owner); }; break;
+				case 1: inv = function (_r, a0) { return fn.call(owner, a0); }; break;
+				case 2: inv = function (_r, a0, a1) { return fn.call(owner, a0, a1); }; break;
+				case 3: inv = function (_r, a0, a1, a2) { return fn.call(owner, a0, a1, a2); }; break;
+				case 4: inv = function (_r, a0, a1, a2, a3) { return fn.call(owner, a0, a1, a2, a3); }; break;
+				case 5: inv = function (_r, a0, a1, a2, a3, a4) { return fn.call(owner, a0, a1, a2, a3, a4); }; break;
+				case 6: inv = function (_r, a0, a1, a2, a3, a4, a5) { return fn.call(owner, a0, a1, a2, a3, a4, a5); }; break;
+				case 7: inv = function (_r, a0, a1, a2, a3, a4, a5, a6) { return fn.call(owner, a0, a1, a2, a3, a4, a5, a6); }; break;
+				default: inv = function (_r, arr) { return fn.apply(owner, arr); }; break;
+			}
 		}
 		if (!nc || nc.owner !== owner) {
 			nc = { owner };
@@ -1297,14 +1316,14 @@
 		return inv;
 	}
 
-	function makeInstanceInvoker(found, nArgs) {
+	function makeInstanceInvoker(found, nArgs, isBoolRet) {
 		const fn = found.fn;
-		const cacheKey = (nArgs <= 6 ? nArgs : 99);
 		if (fn.__isCompiled) {
 			if (nArgs <= 6 && fn.__direct) return fn.__direct;
+			const compKey = (nArgs <= 6 ? nArgs : 99);
 			let cc = fn.__compInstInv;
 			if (!cc) { cc = Object.create(null); fn.__compInstInv = cc; }
-			if (cc[cacheKey]) return cc[cacheKey];
+			if (cc[compKey]) return cc[compKey];
 			let inv;
 			switch (nArgs) {
 				case 0: inv = function (r, obj) { return fn(r, [obj]); }; break;
@@ -1323,22 +1342,37 @@
 					return fn(r, ca);
 				}; break;
 			}
-			cc[cacheKey] = inv;
+			cc[compKey] = inv;
 			return inv;
 		}
+		const coerceBool = !!(isBoolRet && !fn._jvmBool);
+		const cacheKey = (nArgs <= 6 ? nArgs : 99) + (coerceBool ? 100 : 0);
 		let ic = fn.__natInstInv;
 		if (!ic) { ic = Object.create(null); fn.__natInstInv = ic; }
 		if (ic[cacheKey]) return ic[cacheKey];
 		let inv;
-		switch (nArgs) {
-			case 0: inv = function (_r, o) { return fn.call(o); }; break;
-			case 1: inv = function (_r, o, a0) { return fn.call(o, a0); }; break;
-			case 2: inv = function (_r, o, a0, a1) { return fn.call(o, a0, a1); }; break;
-			case 3: inv = function (_r, o, a0, a1, a2) { return fn.call(o, a0, a1, a2); }; break;
-			case 4: inv = function (_r, o, a0, a1, a2, a3) { return fn.call(o, a0, a1, a2, a3); }; break;
-			case 5: inv = function (_r, o, a0, a1, a2, a3, a4) { return fn.call(o, a0, a1, a2, a3, a4); }; break;
-			case 6: inv = function (_r, o, a0, a1, a2, a3, a4, a5) { return fn.call(o, a0, a1, a2, a3, a4, a5); }; break;
-			default: inv = function (_r, o, arr) { return fn.apply(o, arr); }; break;
+		if (coerceBool) {
+			switch (nArgs) {
+				case 0: inv = function (_r, o) { return fn.call(o) ? 1 : 0; }; break;
+				case 1: inv = function (_r, o, a0) { return fn.call(o, a0) ? 1 : 0; }; break;
+				case 2: inv = function (_r, o, a0, a1) { return fn.call(o, a0, a1) ? 1 : 0; }; break;
+				case 3: inv = function (_r, o, a0, a1, a2) { return fn.call(o, a0, a1, a2) ? 1 : 0; }; break;
+				case 4: inv = function (_r, o, a0, a1, a2, a3) { return fn.call(o, a0, a1, a2, a3) ? 1 : 0; }; break;
+				case 5: inv = function (_r, o, a0, a1, a2, a3, a4) { return fn.call(o, a0, a1, a2, a3, a4) ? 1 : 0; }; break;
+				case 6: inv = function (_r, o, a0, a1, a2, a3, a4, a5) { return fn.call(o, a0, a1, a2, a3, a4, a5) ? 1 : 0; }; break;
+				default: inv = function (_r, o, arr) { return fn.apply(o, arr) ? 1 : 0; }; break;
+			}
+		} else {
+			switch (nArgs) {
+				case 0: inv = function (_r, o) { return fn.call(o); }; break;
+				case 1: inv = function (_r, o, a0) { return fn.call(o, a0); }; break;
+				case 2: inv = function (_r, o, a0, a1) { return fn.call(o, a0, a1); }; break;
+				case 3: inv = function (_r, o, a0, a1, a2) { return fn.call(o, a0, a1, a2); }; break;
+				case 4: inv = function (_r, o, a0, a1, a2, a3) { return fn.call(o, a0, a1, a2, a3); }; break;
+				case 5: inv = function (_r, o, a0, a1, a2, a3, a4) { return fn.call(o, a0, a1, a2, a3, a4); }; break;
+				case 6: inv = function (_r, o, a0, a1, a2, a3, a4, a5) { return fn.call(o, a0, a1, a2, a3, a4, a5); }; break;
+				default: inv = function (_r, o, arr) { return fn.apply(o, arr); }; break;
+			}
 		}
 		ic[cacheKey] = inv;
 		return inv;
@@ -1443,25 +1477,25 @@
 		if (canonName === "valueOf") {
 			const a0 = args[0];
 			if (canonOwner === "java/lang/Integer" && desc === "(I)Ljava/lang/Integer;") {
-				return "H.boxInt(" + a0 + ")";
+				return "rt._boxInt(" + a0 + ")";
 			}
 			if (canonOwner === "java/lang/Long" && desc === "(J)Ljava/lang/Long;") {
-				return "H.boxLong(" + a0 + ")";
+				return "rt._boxLong(" + a0 + ")";
 			}
 			if (canonOwner === "java/lang/Byte" && desc === "(B)Ljava/lang/Byte;") {
-				return "H.boxByte(" + a0 + ")";
+				return "rt._boxByte(" + a0 + ")";
 			}
 			if (canonOwner === "java/lang/Short" && desc === "(S)Ljava/lang/Short;") {
-				return "H.boxShort(" + a0 + ")";
+				return "rt._boxShort(" + a0 + ")";
 			}
 			if (canonOwner === "java/lang/Character" && desc === "(C)Ljava/lang/Character;") {
-				return "H.boxChar(" + a0 + ")";
+				return "rt._boxChar(" + a0 + ")";
 			}
 			if (canonOwner === "java/lang/Float" && desc === "(F)Ljava/lang/Float;") {
-				return "H.boxFloat(" + a0 + ")";
+				return "rt._boxFloat(" + a0 + ")";
 			}
 			if (canonOwner === "java/lang/Double" && desc === "(D)Ljava/lang/Double;") {
-				return "H.boxDouble(" + a0 + ")";
+				return "rt._boxDouble(" + a0 + ")";
 			}
 			if (canonOwner === "java/lang/Boolean" && desc === "(Z)Ljava/lang/Boolean;") {
 				return "(" + a0 + " ? rt._boolTrue : rt._boolFalse)";
@@ -3639,7 +3673,7 @@
 		const found = rt._lookupMethodHierarchy(cls, rName, ic.d, false, rName === ic.n ? ic.k : null)
 			|| (rName !== ic.n ? rt._lookupMethodHierarchy(cls, ic.n, ic.d, false, ic.k) : null);
 		if (found) {
-			const invoker = makeStaticInvoker(found, ic.nArgs);
+			const invoker = makeStaticInvoker(found, ic.nArgs, isBoolRetDesc(ic.d));
 			if (cls.initState === 2) {
 				ic.fn = invoker;
 				trackIC(rt, ic);
@@ -3666,7 +3700,7 @@
 				|| (rName !== ic.n ? rt._lookupMethodHierarchy(cls, ic.n, ic.d, true, ic.k) : null);
 		}
 		if (found) {
-			const invoker = makeInstanceInvoker(found, ic.nArgs);
+			const invoker = makeInstanceInvoker(found, ic.nArgs, isBoolRetDesc(ic.d));
 			ic.fn = invoker;
 			trackIC(rt, ic);
 			return invoker;
@@ -3701,7 +3735,7 @@
 			found = rt._lookupMethodHierarchy(rt._resolveClassNoInit(ic.o), rName, ic.d, true, rName === ic.n ? ic.k : null);
 		}
 		if (found) {
-			const invoker = makeInstanceInvoker(found, ic.nArgs);
+			const invoker = makeInstanceInvoker(found, ic.nArgs, isBoolRetDesc(ic.d));
 			if (typeof obj === "string") {
 				if (ic.cls !== "java/lang/String") {
 					ic.c3 = ic.c2; ic.f3 = ic.f2;
@@ -3984,7 +4018,7 @@
 			}
 			const r = resolveIcVirt(rt, ic, obj);
 			if (r.kind === 1) return r.invoker(rt, obj);
-			if (r.kind === 2) return r.jsFn.call(obj);
+			if (r.kind === 2) { const rv = r.jsFn.call(obj); return isBoolRetDesc(ic.d) ? (rv ? 1 : 0) : rv; }
 			return rt._stubReturn(obj, r.clsName, r.rName, ic.d, EMPTY_ARGS);
 		},
 		icVirt1(rt, ic, obj, a0) {
@@ -4002,7 +4036,7 @@
 			}
 			const r = resolveIcVirt(rt, ic, obj);
 			if (r.kind === 1) return r.invoker(rt, obj, a0);
-			if (r.kind === 2) return r.jsFn.call(obj, a0);
+			if (r.kind === 2) { const rv = r.jsFn.call(obj, a0); return isBoolRetDesc(ic.d) ? (rv ? 1 : 0) : rv; }
 			return rt._stubReturn(obj, r.clsName, r.rName, ic.d, [a0]);
 		},
 		icVirt2(rt, ic, obj, a0, a1) {
@@ -4020,7 +4054,7 @@
 			}
 			const r = resolveIcVirt(rt, ic, obj);
 			if (r.kind === 1) return r.invoker(rt, obj, a0, a1);
-			if (r.kind === 2) return r.jsFn.call(obj, a0, a1);
+			if (r.kind === 2) { const rv = r.jsFn.call(obj, a0, a1); return isBoolRetDesc(ic.d) ? (rv ? 1 : 0) : rv; }
 			return rt._stubReturn(obj, r.clsName, r.rName, ic.d, [a0, a1]);
 		},
 		icVirt3(rt, ic, obj, a0, a1, a2) {
@@ -4038,7 +4072,7 @@
 			}
 			const r = resolveIcVirt(rt, ic, obj);
 			if (r.kind === 1) return r.invoker(rt, obj, a0, a1, a2);
-			if (r.kind === 2) return r.jsFn.call(obj, a0, a1, a2);
+			if (r.kind === 2) { const rv = r.jsFn.call(obj, a0, a1, a2); return isBoolRetDesc(ic.d) ? (rv ? 1 : 0) : rv; }
 			return rt._stubReturn(obj, r.clsName, r.rName, ic.d, [a0, a1, a2]);
 		},
 		icVirt4(rt, ic, obj, a0, a1, a2, a3) {
@@ -4056,7 +4090,7 @@
 			}
 			const r = resolveIcVirt(rt, ic, obj);
 			if (r.kind === 1) return r.invoker(rt, obj, a0, a1, a2, a3);
-			if (r.kind === 2) return r.jsFn.call(obj, a0, a1, a2, a3);
+			if (r.kind === 2) { const rv = r.jsFn.call(obj, a0, a1, a2, a3); return isBoolRetDesc(ic.d) ? (rv ? 1 : 0) : rv; }
 			return rt._stubReturn(obj, r.clsName, r.rName, ic.d, [a0, a1, a2, a3]);
 		},
 		icVirt5(rt, ic, obj, a0, a1, a2, a3, a4) {
@@ -4074,7 +4108,7 @@
 			}
 			const r = resolveIcVirt(rt, ic, obj);
 			if (r.kind === 1) return r.invoker(rt, obj, a0, a1, a2, a3, a4);
-			if (r.kind === 2) return r.jsFn.call(obj, a0, a1, a2, a3, a4);
+			if (r.kind === 2) { const rv = r.jsFn.call(obj, a0, a1, a2, a3, a4); return isBoolRetDesc(ic.d) ? (rv ? 1 : 0) : rv; }
 			return rt._stubReturn(obj, r.clsName, r.rName, ic.d, [a0, a1, a2, a3, a4]);
 		},
 		icVirt6(rt, ic, obj, a0, a1, a2, a3, a4, a5) {
@@ -4092,7 +4126,7 @@
 			}
 			const r = resolveIcVirt(rt, ic, obj);
 			if (r.kind === 1) return r.invoker(rt, obj, a0, a1, a2, a3, a4, a5);
-			if (r.kind === 2) return r.jsFn.call(obj, a0, a1, a2, a3, a4, a5);
+			if (r.kind === 2) { const rv = r.jsFn.call(obj, a0, a1, a2, a3, a4, a5); return isBoolRetDesc(ic.d) ? (rv ? 1 : 0) : rv; }
 			return rt._stubReturn(obj, r.clsName, r.rName, ic.d, [a0, a1, a2, a3, a4, a5]);
 		},
 		icVirtN(rt, ic, obj, arr) {
@@ -4110,7 +4144,7 @@
 			}
 			const r = resolveIcVirt(rt, ic, obj);
 			if (r.kind === 1) return r.invoker(rt, obj, arr);
-			if (r.kind === 2) return r.jsFn.apply(obj, arr);
+			if (r.kind === 2) { const rv = r.jsFn.apply(obj, arr); return isBoolRetDesc(ic.d) ? (rv ? 1 : 0) : rv; }
 			return rt._stubReturn(obj, r.clsName, r.rName, ic.d, arr);
 		},
 		icGetStatic(rt, ic) {
@@ -11378,6 +11412,13 @@
 			_cacheEpoch: 1,
 			_boolTrue: null,
 			_boolFalse: null,
+			_boxInt: COMPILED_HELPERS.boxInt,
+			_boxLong: COMPILED_HELPERS.boxLong,
+			_boxByte: COMPILED_HELPERS.boxByte,
+			_boxShort: COMPILED_HELPERS.boxShort,
+			_boxChar: COMPILED_HELPERS.boxChar,
+			_boxFloat: COMPILED_HELPERS.boxFloat,
+			_boxDouble: COMPILED_HELPERS.boxDouble,
 			_deferInvalidate: false,
 			compiledMethodCount: 0,
 			currentModId: null,
@@ -12560,7 +12601,7 @@
 				return null;
 			},
 
-			_callFound(found, receiver, args) {
+			_callFound(found, receiver, args, desc) {
 				const fn = found.fn;
 				const savedSd = COMPILED_HELPERS.sd;
 				try {
@@ -12589,7 +12630,8 @@
 						}
 						return fn(this, args);
 					}
-					return fn.apply(receiver !== undefined ? receiver : found.owner, args);
+					const res = fn.apply(receiver !== undefined ? receiver : found.owner, args);
+					return (isBoolRetDesc(desc) && !fn._jvmBool) ? (res ? 1 : 0) : res;
 				} catch (err) {
 					COMPILED_HELPERS.sd = savedSd;
 					throw err;
@@ -13103,11 +13145,12 @@
 				const found = this._lookupMethodHierarchy(cls, rName, desc, true)
 					|| (rName !== name ? this._lookupMethodHierarchy(cls, name, desc, true) : null);
 				if (found) {
-					return this._callFound(found, obj, a);
+					return this._callFound(found, obj, a, desc);
 				}
 				// Plain JS object method fallback (for native bridge helper objects)
 				if (typeof obj === "object" && typeof obj[rName] === "function") {
-					return obj[rName].apply(obj, a);
+					const rv = obj[rName].apply(obj, a);
+					return isBoolRetDesc(desc) ? (rv ? 1 : 0) : rv;
 				}
 				if (cls.isStub || this._hasStubAncestor(cls) || (declaredOwner && this._resolveClassNoInit(declaredOwner).isStub)) {
 					return this._stubReturn(obj, cls.name, rName, desc, a);
@@ -13135,7 +13178,7 @@
 						|| (rName !== name ? this._lookupMethodHierarchy(cls, name, desc, true) : null);
 				}
 				if (found) {
-					return this._callFound(found, obj, a);
+					return this._callFound(found, obj, a, desc);
 				}
 				if (rName === "<init>" && cls.isNative) {
 					if (cls.ctor) {
@@ -13159,7 +13202,7 @@
 				const found = this._lookupMethodHierarchy(cls, rName, desc, false)
 					|| (rName !== name ? this._lookupMethodHierarchy(cls, name, desc, false) : null);
 				if (found) {
-					return this._callFound(found, undefined, a);
+					return this._callFound(found, undefined, a, desc);
 				}
 				if (cls.isStub || cls.isNative) {
 					return this._stubReturn(null, cls.name, rName, desc, a);
@@ -13186,10 +13229,11 @@
 					|| (rName !== name ? this._lookupMethodHierarchy(cls, name, desc, true) : null)
 					|| this._lookupMethodHierarchy(this._resolveClassNoInit(owner), rName, desc, true);
 				if (found) {
-					return this._callFound(found, obj, a);
+					return this._callFound(found, obj, a, desc);
 				}
 				if (typeof obj === "object" && typeof obj[rName] === "function") {
-					return obj[rName].apply(obj, a);
+					const rv = obj[rName].apply(obj, a);
+					return isBoolRetDesc(desc) ? (rv ? 1 : 0) : rv;
 				}
 				if (cls.isStub || cls.isNative || this._hasStubAncestor(cls) || this._resolveClassNoInit(owner).isStub) {
 					return this._stubReturn(obj, cls.name, rName, desc, a);
@@ -13841,6 +13885,7 @@
 						};
 
 						if (canFast) {
+							const implBoolRet = isBoolRetDesc(implMh.descriptor);
 							if (kind === 6 && implN <= 7) {
 								const getStaticInv = function () {
 									if (plan.invEpoch === cacheEpoch && plan.inv) return plan.inv;
@@ -13849,7 +13894,7 @@
 									const found = self._lookupMethodHierarchy(tCls, rName, implMh.descriptor, false)
 										|| (rName !== implMh.name ? self._lookupMethodHierarchy(tCls, implMh.name, implMh.descriptor, false) : null);
 									if (!found) return null;
-									const inv = makeStaticInvoker(found, implN);
+									const inv = makeStaticInvoker(found, implN, implBoolRet);
 									if (tCls.initState === 2) {
 										plan.inv = inv;
 										plan.invEpoch = cacheEpoch;
@@ -13979,7 +14024,7 @@
 									const found = self._lookupMethodHierarchy(tCls, rName, implMh.descriptor, true)
 										|| (rName !== implMh.name ? self._lookupMethodHierarchy(tCls, implMh.name, implMh.descriptor, true) : null);
 									if (!found) return null;
-									const inv = makeInstanceInvoker(found, implN);
+									const inv = makeInstanceInvoker(found, implN, implBoolRet);
 									plan.inv = inv;
 									plan.invEpoch = cacheEpoch;
 									return inv;
@@ -14068,7 +14113,7 @@
 										found = self._lookupMethodHierarchy(self._resolveClassNoInit(implMh.owner), rName, implMh.descriptor, true);
 									}
 									if (!found) return null;
-									const inv = makeInstanceInvoker(found, implN);
+									const inv = makeInstanceInvoker(found, implN, implBoolRet);
 									if (typeof recv === "string") {
 										plan.vCls = "java/lang/String";
 										plan.vIsStr = true;
