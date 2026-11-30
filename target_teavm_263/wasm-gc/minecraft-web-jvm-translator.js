@@ -39,8 +39,8 @@
 	const FAST_SIZE = 1 << FAST_BITS;
 	const FAST_MASK = FAST_SIZE - 1;
 
-	function buildHuffman(lengths, start, count) {
-		const counts = new Int32Array(16);
+	function buildHuffmanInto(lengths, start, count, counts, offsets, symbols, fast) {
+		counts.fill(0);
 		let maxBits = 0;
 		for (let i = 0; i < count; i++) {
 			const len = lengths[start + i];
@@ -49,20 +49,18 @@
 				if (len > maxBits) maxBits = len;
 			}
 		}
-		const offsets = new Int32Array(16);
 		let total = 0;
 		for (let len = 1; len <= 15; len++) {
 			offsets[len] = total;
 			total += counts[len];
 		}
-		const symbols = new Int32Array(total);
 		for (let i = 0; i < count; i++) {
 			const len = lengths[start + i];
 			if (len > 0) {
 				symbols[offsets[len]++] = i;
 			}
 		}
-		const fast = new Int32Array(FAST_SIZE);
+		fast.fill(0);
 		let code = 0;
 		let idx = 0;
 		for (let len = 1; len <= maxBits; len++) {
@@ -89,8 +87,24 @@
 			}
 			code <<= 1;
 		}
+		return maxBits;
+	}
+
+	function buildHuffman(lengths, start, count) {
+		const counts = new Int32Array(16);
+		const offsets = new Int32Array(16);
+		const symbols = new Int32Array(count);
+		const fast = new Int32Array(FAST_SIZE);
+		const maxBits = buildHuffmanInto(lengths, start, count, counts, offsets, symbols, fast);
 		return { counts, symbols, fast, maxBits };
 	}
+
+	const _inflClLens = new Uint8Array(19);
+	const _inflLengths = new Uint8Array(320);
+	const _inflOffsets = new Int32Array(16);
+	const _inflClTree = { counts: new Int32Array(16), symbols: new Int32Array(19), fast: new Int32Array(FAST_SIZE), maxBits: 0 };
+	const _inflLitTree = { counts: new Int32Array(16), symbols: new Int32Array(288), fast: new Int32Array(FAST_SIZE), maxBits: 0 };
+	const _inflDistTree = { counts: new Int32Array(16), symbols: new Int32Array(32), fast: new Int32Array(FAST_SIZE), maxBits: 0 };
 
 	const FIXED_LIT_TREE = (function () {
 		const lens = new Uint8Array(288);
@@ -226,35 +240,36 @@
 					const hlit = readBits(5) + 257;
 					const hdist = readBits(5) + 1;
 					const hclen = readBits(4) + 4;
-					const clLens = new Uint8Array(19);
+					_inflClLens.fill(0);
 					for (let i = 0; i < hclen; i++) {
-						clLens[CL_ORDER[i]] = readBits(3);
+						_inflClLens[CL_ORDER[i]] = readBits(3);
 					}
-					const clTree = buildHuffman(clLens, 0, 19);
+					_inflClTree.maxBits = buildHuffmanInto(_inflClLens, 0, 19, _inflClTree.counts, _inflOffsets, _inflClTree.symbols, _inflClTree.fast);
 					const totalLens = hlit + hdist;
-					const lengths = new Uint8Array(totalLens);
 					let i = 0;
 					while (i < totalLens) {
-						const sym = decodeSym(clTree);
+						const sym = decodeSym(_inflClTree);
 						if (sym < 16) {
-							lengths[i++] = sym;
+							_inflLengths[i++] = sym;
 						} else if (sym === 16) {
 							if (i === 0) throw new Error("Invalid DEFLATE repeat code");
 							const rep = 3 + readBits(2);
-							const prev = lengths[i - 1];
-							for (let r = 0; r < rep && i < totalLens; r++) lengths[i++] = prev;
+							const prev = _inflLengths[i - 1];
+							for (let r = 0; r < rep && i < totalLens; r++) _inflLengths[i++] = prev;
 						} else if (sym === 17) {
 							const rep = 3 + readBits(3);
-							for (let r = 0; r < rep && i < totalLens; r++) lengths[i++] = 0;
+							for (let r = 0; r < rep && i < totalLens; r++) _inflLengths[i++] = 0;
 						} else if (sym === 18) {
 							const rep = 11 + readBits(7);
-							for (let r = 0; r < rep && i < totalLens; r++) lengths[i++] = 0;
+							for (let r = 0; r < rep && i < totalLens; r++) _inflLengths[i++] = 0;
 						} else {
 							throw new Error("Invalid DEFLATE code length symbol: " + sym);
 						}
 					}
-					litTree = buildHuffman(lengths, 0, hlit);
-					distTree = buildHuffman(lengths, hlit, hdist);
+					_inflLitTree.maxBits = buildHuffmanInto(_inflLengths, 0, hlit, _inflLitTree.counts, _inflOffsets, _inflLitTree.symbols, _inflLitTree.fast);
+					_inflDistTree.maxBits = buildHuffmanInto(_inflLengths, hlit, hdist, _inflDistTree.counts, _inflOffsets, _inflDistTree.symbols, _inflDistTree.fast);
+					litTree = _inflLitTree;
+					distTree = _inflDistTree;
 				}
 
 				while (true) {
@@ -1219,7 +1234,7 @@
 	const STACK_POOL_SIZE = 64;
 	const STACK_POOL = new Array(STACK_POOL_DEPTH);
 	for (let _spIdx = 0; _spIdx < STACK_POOL_DEPTH; _spIdx++) {
-		STACK_POOL[_spIdx] = new Array(STACK_POOL_SIZE);
+		STACK_POOL[_spIdx] = new Array(STACK_POOL_SIZE).fill(undefined);
 	}
 
 	function NOOP_INVOKER() { return undefined; }
@@ -1234,10 +1249,11 @@
 	function makeStaticInvoker(found, nArgs) {
 		const fn = found.fn;
 		if (fn.__isCompiled) {
-			if (nArgs <= 4 && fn.__direct) return fn.__direct;
+			if (nArgs <= 7 && fn.__direct) return fn.__direct;
 			let sc = fn.__compStaticInv;
 			if (!sc) { sc = Object.create(null); fn.__compStaticInv = sc; }
-			if (sc[nArgs]) return sc[nArgs];
+			const cacheKey = (nArgs <= 7 ? nArgs : 99);
+			if (sc[cacheKey]) return sc[cacheKey];
 			let inv;
 			switch (nArgs) {
 				case 0: inv = function (r) { return fn(r, EMPTY_ARGS); }; break;
@@ -1245,13 +1261,16 @@
 				case 2: inv = function (r, a0, a1) { return fn(r, [a0, a1]); }; break;
 				case 3: inv = function (r, a0, a1, a2) { return fn(r, [a0, a1, a2]); }; break;
 				case 4: inv = function (r, a0, a1, a2, a3) { return fn(r, [a0, a1, a2, a3]); }; break;
+				case 5: inv = function (r, a0, a1, a2, a3, a4) { return fn(r, [a0, a1, a2, a3, a4]); }; break;
+				case 6: inv = function (r, a0, a1, a2, a3, a4, a5) { return fn(r, [a0, a1, a2, a3, a4, a5]); }; break;
+				case 7: inv = function (r, a0, a1, a2, a3, a4, a5, a6) { return fn(r, [a0, a1, a2, a3, a4, a5, a6]); }; break;
 				default: inv = function (r, arr) { return fn(r, arr || EMPTY_ARGS); }; break;
 			}
-			sc[nArgs] = inv;
+			sc[cacheKey] = inv;
 			return inv;
 		}
 		const owner = found.owner;
-		const cacheKey = (nArgs <= 4 ? nArgs : 99);
+		const cacheKey = (nArgs <= 7 ? nArgs : 99);
 		let nc = fn.__natStaticInv;
 		if (nc && nc.owner === owner && nc[cacheKey]) return nc[cacheKey];
 		let inv;
@@ -1261,6 +1280,9 @@
 			case 2: inv = function (_r, a0, a1) { return fn.call(owner, a0, a1); }; break;
 			case 3: inv = function (_r, a0, a1, a2) { return fn.call(owner, a0, a1, a2); }; break;
 			case 4: inv = function (_r, a0, a1, a2, a3) { return fn.call(owner, a0, a1, a2, a3); }; break;
+			case 5: inv = function (_r, a0, a1, a2, a3, a4) { return fn.call(owner, a0, a1, a2, a3, a4); }; break;
+			case 6: inv = function (_r, a0, a1, a2, a3, a4, a5) { return fn.call(owner, a0, a1, a2, a3, a4, a5); }; break;
+			case 7: inv = function (_r, a0, a1, a2, a3, a4, a5, a6) { return fn.call(owner, a0, a1, a2, a3, a4, a5, a6); }; break;
 			default: inv = function (_r, arr) { return fn.apply(owner, arr); }; break;
 		}
 		if (!nc || nc.owner !== owner) {
@@ -1273,9 +1295,9 @@
 
 	function makeInstanceInvoker(found, nArgs) {
 		const fn = found.fn;
-		const cacheKey = (nArgs <= 3 ? nArgs : 99);
+		const cacheKey = (nArgs <= 6 ? nArgs : 99);
 		if (fn.__isCompiled) {
-			if (nArgs <= 3 && fn.__direct) return fn.__direct;
+			if (nArgs <= 6 && fn.__direct) return fn.__direct;
 			let cc = fn.__compInstInv;
 			if (!cc) { cc = Object.create(null); fn.__compInstInv = cc; }
 			if (cc[cacheKey]) return cc[cacheKey];
@@ -1285,6 +1307,9 @@
 				case 1: inv = function (r, obj, a0) { return fn(r, [obj, a0]); }; break;
 				case 2: inv = function (r, obj, a0, a1) { return fn(r, [obj, a0, a1]); }; break;
 				case 3: inv = function (r, obj, a0, a1, a2) { return fn(r, [obj, a0, a1, a2]); }; break;
+				case 4: inv = function (r, obj, a0, a1, a2, a3) { return fn(r, [obj, a0, a1, a2, a3]); }; break;
+				case 5: inv = function (r, obj, a0, a1, a2, a3, a4) { return fn(r, [obj, a0, a1, a2, a3, a4]); }; break;
+				case 6: inv = function (r, obj, a0, a1, a2, a3, a4, a5) { return fn(r, [obj, a0, a1, a2, a3, a4, a5]); }; break;
 				default: inv = function (r, obj, arr) {
 					const a = arr || EMPTY_ARGS;
 					const len = a.length;
@@ -1306,6 +1331,9 @@
 			case 1: inv = function (_r, o, a0) { return fn.call(o, a0); }; break;
 			case 2: inv = function (_r, o, a0, a1) { return fn.call(o, a0, a1); }; break;
 			case 3: inv = function (_r, o, a0, a1, a2) { return fn.call(o, a0, a1, a2); }; break;
+			case 4: inv = function (_r, o, a0, a1, a2, a3) { return fn.call(o, a0, a1, a2, a3); }; break;
+			case 5: inv = function (_r, o, a0, a1, a2, a3, a4) { return fn.call(o, a0, a1, a2, a3, a4); }; break;
+			case 6: inv = function (_r, o, a0, a1, a2, a3, a4, a5) { return fn.call(o, a0, a1, a2, a3, a4, a5); }; break;
 			default: inv = function (_r, o, arr) { return fn.apply(o, arr); }; break;
 		}
 		ic[cacheKey] = inv;
@@ -1318,6 +1346,9 @@
 			case 1: return function (_r, o, a0) { ctor.call(o, a0); o.__ctorRan = true; };
 			case 2: return function (_r, o, a0, a1) { ctor.call(o, a0, a1); o.__ctorRan = true; };
 			case 3: return function (_r, o, a0, a1, a2) { ctor.call(o, a0, a1, a2); o.__ctorRan = true; };
+			case 4: return function (_r, o, a0, a1, a2, a3) { ctor.call(o, a0, a1, a2, a3); o.__ctorRan = true; };
+			case 5: return function (_r, o, a0, a1, a2, a3, a4) { ctor.call(o, a0, a1, a2, a3, a4); o.__ctorRan = true; };
+			case 6: return function (_r, o, a0, a1, a2, a3, a4, a5) { ctor.call(o, a0, a1, a2, a3, a4, a5); o.__ctorRan = true; };
 			default: return function (_r, o, arr) { ctor.apply(o, arr); o.__ctorRan = true; };
 		}
 	}
@@ -1824,15 +1855,37 @@
 				try { return directFn(runtimeArg || rt, a[0], a[1], a[2]); }
 				catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
 			};
-		} else {
+		} else if (totalArgs === 4) {
 			boundFn = function compiledJvmFunction4(runtimeArg, callArgs) {
 				const a = callArgs || EMPTY_ARGS;
 				const savedSd = COMPILED_HELPERS.sd;
 				try { return directFn(runtimeArg || rt, a[0], a[1], a[2], a[3]); }
 				catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
 			};
+		} else if (totalArgs === 5) {
+			boundFn = function compiledJvmFunction5(runtimeArg, callArgs) {
+				const a = callArgs || EMPTY_ARGS;
+				const savedSd = COMPILED_HELPERS.sd;
+				try { return directFn(runtimeArg || rt, a[0], a[1], a[2], a[3], a[4]); }
+				catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
+			};
+		} else if (totalArgs === 6) {
+			boundFn = function compiledJvmFunction6(runtimeArg, callArgs) {
+				const a = callArgs || EMPTY_ARGS;
+				const savedSd = COMPILED_HELPERS.sd;
+				try { return directFn(runtimeArg || rt, a[0], a[1], a[2], a[3], a[4], a[5]); }
+				catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
+			};
+		} else {
+			boundFn = function compiledJvmFunction7(runtimeArg, callArgs) {
+				const a = callArgs || EMPTY_ARGS;
+				const savedSd = COMPILED_HELPERS.sd;
+				try { return directFn(runtimeArg || rt, a[0], a[1], a[2], a[3], a[4], a[5], a[6]); }
+				catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
+			};
 		}
 		boundFn.__direct = directFn;
+		boundFn.__directArity = totalArgs;
 		return boundFn;
 	}
 
@@ -1877,7 +1930,7 @@
 		const hasExTable = exTable.length > 0;
 		const mDesc = parseMethodDescriptor(method.descriptor);
 		const totalArgs = mDesc.params.length + (isStatic ? 0 : 1);
-		const useDirectArgs = totalArgs <= 4;
+		const useDirectArgs = totalArgs <= 7;
 
 		function s1(p) { const v = b[p]; return v > 127 ? v - 256 : v; }
 		function u2(p) { return (b[p] << 8) | b[p + 1]; }
@@ -2402,12 +2455,16 @@
 						if (trackEx) bodyLines.push("epc = " + pc + ";");
 						if (!entry) {
 							emitPush1("null");
-						} else if (entry.tag === 3 || entry.tag === 4) {
-							const cid = addConst(entry.value);
-							emitPush1("C[" + cid + "]");
-						} else if (entry.tag === 5 || entry.tag === 6) {
-							const cid = addConst(entry.value);
-							emitPush2("C[" + cid + "]");
+						} else if (entry.tag === 3) {
+							emitPush1(String(entry.value | 0));
+						} else if (entry.tag === 4) {
+							const fv = entry.value;
+							emitPush1(Number.isNaN(fv) ? "NaN" : (fv === Infinity ? "Infinity" : (fv === -Infinity ? "-Infinity" : (Object.is(fv, -0) ? "-0" : String(fv)))));
+						} else if (entry.tag === 5) {
+							emitPush2(entry.value.toString() + "n");
+						} else if (entry.tag === 6) {
+							const dv = entry.value;
+							emitPush2(Number.isNaN(dv) ? "NaN" : (dv === Infinity ? "Infinity" : (dv === -Infinity ? "-Infinity" : (Object.is(dv, -0) ? "-0" : String(dv)))));
 						} else if (entry.tag === 8) {
 							const cid = addConst(entry.value);
 							emitPush1("C[" + cid + "]");
@@ -2926,62 +2983,62 @@
 						}
 						break;
 					}
-					case 0xB4: { // getfield IC + fast direct property read
+					case 0xB4: { // getfield IC + fast direct property read & inlined mode=2 trap getter
 						const ref = cp[insn.idx];
 						const cid = addConst({ o: ref.owner, n: ref.name, d: ref.descriptor, def: defaultValueForDesc(ref.descriptor), cls: "", fn: "", mode: 0, get: null, _inList: false });
 						if (trackEx) bodyLines.push("epc = " + pc + ";");
 						if (replaceWeaves) {
 							const rwid = addConst(replaceWeaves);
-							bodyLines.push("{ const _ic = C[" + cid + "]; t1 = S[--sp]; " + emitStoreRetExpr(ref.descriptor, "H.runReplaceWeaves(_mCtx, C[" + rwid + "], function(_r){ return (_r != null && _r.__cls === _ic.cls && _ic.mode === 1) ? ((t2 = _r[_ic.fn]) !== undefined ? t2 : _ic.def) : H.icGetField(rt, _ic, _r); }, t1, H.EMPTY_ARGS, '" + ref.descriptor + "', " + pc + ")") + " " + emitCancelCheck() + " }");
+							bodyLines.push("{ const _ic = C[" + cid + "]; t1 = S[--sp]; " + emitStoreRetExpr(ref.descriptor, "H.runReplaceWeaves(_mCtx, C[" + rwid + "], function(_r){ return (_r != null && _r.__cls === _ic.cls) ? (_ic.mode === 1 ? ((t2 = _r[_ic.fn]) !== undefined ? t2 : _ic.def) : (_ic.mode === 2 ? _ic.get.call(_r, rt) : H.icGetField(rt, _ic, _r))) : H.icGetField(rt, _ic, _r); }, t1, H.EMPTY_ARGS, '" + ref.descriptor + "', " + pc + ")") + " " + emitCancelCheck() + " }");
 						} else if (isCat2Desc(ref.descriptor)) {
 							if (scalarStackMode) {
 								const oVar = "s" + (--curSp);
 								const dst0 = "s" + curSp, dst1 = "s" + (curSp + 1);
 								curSp += 2; bumpPeak();
-								bodyLines.push("{ const _ic = C[" + cid + "]; t1 = " + oVar + "; t0 = (t1 != null && t1.__cls === _ic.cls && _ic.mode === 1) ? ((t2 = t1[_ic.fn]) !== undefined ? t2 : _ic.def) : H.icGetField(rt, _ic, t1); " + dst0 + " = 0; " + dst1 + " = t0; }");
+								bodyLines.push("{ const _ic = C[" + cid + "]; t1 = " + oVar + "; t0 = (t1 != null && t1.__cls === _ic.cls) ? (_ic.mode === 1 ? ((t2 = t1[_ic.fn]) !== undefined ? t2 : _ic.def) : (_ic.mode === 2 ? _ic.get.call(t1, rt) : H.icGetField(rt, _ic, t1))) : H.icGetField(rt, _ic, t1); " + dst0 + " = 0; " + dst1 + " = t0; }");
 							} else {
-								bodyLines.push("{ const _ic = C[" + cid + "]; t1 = S[--sp]; t0 = (t1 != null && t1.__cls === _ic.cls && _ic.mode === 1) ? ((t2 = t1[_ic.fn]) !== undefined ? t2 : _ic.def) : H.icGetField(rt, _ic, t1); S[sp++] = 0; S[sp++] = t0; }");
+								bodyLines.push("{ const _ic = C[" + cid + "]; t1 = S[--sp]; t0 = (t1 != null && t1.__cls === _ic.cls) ? (_ic.mode === 1 ? ((t2 = t1[_ic.fn]) !== undefined ? t2 : _ic.def) : (_ic.mode === 2 ? _ic.get.call(t1, rt) : H.icGetField(rt, _ic, t1))) : H.icGetField(rt, _ic, t1); S[sp++] = 0; S[sp++] = t0; }");
 							}
 						} else {
 							if (scalarStackMode) {
 								const oVar = "s" + (--curSp);
 								const dst = "s" + curSp; curSp++; bumpPeak();
-								bodyLines.push("{ const _ic = C[" + cid + "]; t0 = " + oVar + "; " + dst + " = (t0 != null && t0.__cls === _ic.cls && _ic.mode === 1) ? ((t1 = t0[_ic.fn]) !== undefined ? t1 : _ic.def) : H.icGetField(rt, _ic, t0); }");
+								bodyLines.push("{ const _ic = C[" + cid + "]; t0 = " + oVar + "; " + dst + " = (t0 != null && t0.__cls === _ic.cls) ? (_ic.mode === 1 ? ((t1 = t0[_ic.fn]) !== undefined ? t1 : _ic.def) : (_ic.mode === 2 ? _ic.get.call(t0, rt) : H.icGetField(rt, _ic, t0))) : H.icGetField(rt, _ic, t0); }");
 							} else {
-								bodyLines.push("{ const _ic = C[" + cid + "]; t0 = S[--sp]; S[sp++] = (t0 != null && t0.__cls === _ic.cls && _ic.mode === 1) ? ((t1 = t0[_ic.fn]) !== undefined ? t1 : _ic.def) : H.icGetField(rt, _ic, t0); }");
+								bodyLines.push("{ const _ic = C[" + cid + "]; t0 = S[--sp]; S[sp++] = (t0 != null && t0.__cls === _ic.cls) ? (_ic.mode === 1 ? ((t1 = t0[_ic.fn]) !== undefined ? t1 : _ic.def) : (_ic.mode === 2 ? _ic.get.call(t0, rt) : H.icGetField(rt, _ic, t0))) : H.icGetField(rt, _ic, t0); }");
 							}
 						}
 						break;
 					}
-					case 0xB5: { // putfield IC + fast direct property write
+					case 0xB5: { // putfield IC + fast direct property write & inlined mode=2 trap setter
 						const ref = cp[insn.idx];
 						const cid = addConst({ o: ref.owner, n: ref.name, d: ref.descriptor, cls: "", fn: "", mode: 0, set: null, _inList: false });
 						if (trackEx) bodyLines.push("epc = " + pc + ";");
 						if (replaceWeaves) {
 							const rwid = addConst(replaceWeaves);
 							const popPair = isCat2Desc(ref.descriptor) ? "t1 = S[--sp]; sp--; t0 = S[--sp];" : "t1 = S[--sp]; t0 = S[--sp];";
-							bodyLines.push("{ const _ic = C[" + cid + "]; " + popPair + " H.runReplaceWeaves(_mCtx, C[" + rwid + "], function(_r, _a){ if (_r != null && _r.__cls === _ic.cls && _ic.mode === 1) _r[_ic.fn] = _a[0]; else H.icPutField(rt, _ic, _r, _a[0]); }, t0, [t1], 'V', " + pc + "); " + emitCancelCheck() + " }");
+							bodyLines.push("{ const _ic = C[" + cid + "]; " + popPair + " H.runReplaceWeaves(_mCtx, C[" + rwid + "], function(_r, _a){ if (_r != null && _r.__cls === _ic.cls) { if (_ic.mode === 1) _r[_ic.fn] = _a[0]; else if (_ic.mode === 2) _ic.set.call(_r, _a[0], rt); else H.icPutField(rt, _ic, _r, _a[0]); } else H.icPutField(rt, _ic, _r, _a[0]); }, t0, [t1], 'V', " + pc + "); " + emitCancelCheck() + " }");
 						} else if (isCat2Desc(ref.descriptor)) {
 							if (scalarStackMode) {
 								const vVar = "s" + (curSp - 1); curSp -= 2;
 								const oVar = "s" + (--curSp);
-								bodyLines.push("{ const _ic = C[" + cid + "]; if (" + oVar + " != null && " + oVar + ".__cls === _ic.cls && _ic.mode === 1) { " + oVar + "[_ic.fn] = " + vVar + "; } else { H.icPutField(rt, _ic, " + oVar + ", " + vVar + "); } }");
+								bodyLines.push("{ const _ic = C[" + cid + "]; if (" + oVar + " != null && " + oVar + ".__cls === _ic.cls) { if (_ic.mode === 1) " + oVar + "[_ic.fn] = " + vVar + "; else if (_ic.mode === 2) _ic.set.call(" + oVar + ", " + vVar + ", rt); else H.icPutField(rt, _ic, " + oVar + ", " + vVar + "); } else { H.icPutField(rt, _ic, " + oVar + ", " + vVar + "); } }");
 							} else {
-								bodyLines.push("{ const _ic = C[" + cid + "]; t1 = S[--sp]; sp--; t0 = S[--sp]; if (t0 != null && t0.__cls === _ic.cls && _ic.mode === 1) { t0[_ic.fn] = t1; } else { H.icPutField(rt, _ic, t0, t1); } }");
+								bodyLines.push("{ const _ic = C[" + cid + "]; t1 = S[--sp]; sp--; t0 = S[--sp]; if (t0 != null && t0.__cls === _ic.cls) { if (_ic.mode === 1) t0[_ic.fn] = t1; else if (_ic.mode === 2) _ic.set.call(t0, t1, rt); else H.icPutField(rt, _ic, t0, t1); } else { H.icPutField(rt, _ic, t0, t1); } }");
 							}
 						} else {
 							if (scalarStackMode) {
 								const vVar = "s" + (--curSp);
 								const oVar = "s" + (--curSp);
-								bodyLines.push("{ const _ic = C[" + cid + "]; if (" + oVar + " != null && " + oVar + ".__cls === _ic.cls && _ic.mode === 1) { " + oVar + "[_ic.fn] = " + vVar + "; } else { H.icPutField(rt, _ic, " + oVar + ", " + vVar + "); } }");
+								bodyLines.push("{ const _ic = C[" + cid + "]; if (" + oVar + " != null && " + oVar + ".__cls === _ic.cls) { if (_ic.mode === 1) " + oVar + "[_ic.fn] = " + vVar + "; else if (_ic.mode === 2) _ic.set.call(" + oVar + ", " + vVar + ", rt); else H.icPutField(rt, _ic, " + oVar + ", " + vVar + "); } else { H.icPutField(rt, _ic, " + oVar + ", " + vVar + "); } }");
 							} else {
-								bodyLines.push("{ const _ic = C[" + cid + "]; t1 = S[--sp]; t0 = S[--sp]; if (t0 != null && t0.__cls === _ic.cls && _ic.mode === 1) { t0[_ic.fn] = t1; } else { H.icPutField(rt, _ic, t0, t1); } }");
+								bodyLines.push("{ const _ic = C[" + cid + "]; t1 = S[--sp]; t0 = S[--sp]; if (t0 != null && t0.__cls === _ic.cls) { if (_ic.mode === 1) t0[_ic.fn] = t1; else if (_ic.mode === 2) _ic.set.call(t0, t1, rt); else H.icPutField(rt, _ic, t0, t1); } else { H.icPutField(rt, _ic, t0, t1); } }");
 							}
 						}
 						break;
 					}
 
-					// Invocations (with 4-entry PIC + zero-alloc positional args + inlined intrinsics!)
+					// Invocations (with 4-entry PIC + zero-alloc positional args up to arity 7 + inlined intrinsics!)
 					case 0xB6: // invokevirtual
 					case 0xB9: { // invokeinterface
 						const ref = cp[insn.idx];
@@ -3011,8 +3068,10 @@
 						if (replaceWeaves) {
 							const rwid = addConst(replaceWeaves);
 							const caExpr = n === 0 ? "H.EMPTY_ARGS" : ("[" + ia.args.join(",") + "]");
-							const origCall = n <= 3
-								? "function(_r, _a){ return H.icVirt" + n + "(rt, _ic, _r" + (n === 0 ? "" : ", _a[0]" + (n > 1 ? ", _a[1]" : "") + (n > 2 ? ", _a[2]" : "")) + "); }"
+							let origTail = "";
+							for (let k = 0; k < n && n <= 6; k++) origTail += ", _a[" + k + "]";
+							const origCall = n <= 6
+								? "function(_r, _a){ return H.icVirt" + n + "(rt, _ic, _r" + origTail + "); }"
 								: "function(_r, _a){ return H.icVirtN(rt, _ic, _r, _a); }";
 							bodyLines.push("{ " + (ia.setup ? ia.setup + " " : "") + "const _ic = C[" + cid + "]; " + emitStoreRetExpr(pd.ret, "H.runReplaceWeaves(_mCtx, C[" + rwid + "], " + origCall + ", " + ia.recv + ", " + caExpr + ", '" + pd.ret + "', " + pc + ")") + " " + emitCancelCheck() + " }");
 							break;
@@ -3033,7 +3092,7 @@
 						const o = ia.recv;
 						let callExpr;
 						const guard = "(" + o + " != null && ((" + o + ".__cls === _ic.cls && !" + o + ".__samMethodMap && !" + o + ".__proxyHandler) || (typeof " + o + " === 'string' && _ic.isStr)))";
-						if (n <= 3) {
+						if (n <= 6) {
 							const argList = n === 0 ? "" : (", " + ia.args.join(", "));
 							callExpr = guard + " ? _ic.fn(rt, " + o + argList + ") : H.icVirt" + n + "(rt, _ic, " + o + argList + ")";
 							bodyLines.push("{ " + (ia.setup ? ia.setup + " " : "") + "const _ic = C[" + cid + "]; " + emitStoreRetExpr(pd.ret, callExpr) + " }");
@@ -3075,8 +3134,10 @@
 						if (replaceWeaves) {
 							const rwid = addConst(replaceWeaves);
 							const caExpr = n === 0 ? "H.EMPTY_ARGS" : ("[" + ia.args.join(",") + "]");
-							const origCall = n <= 3
-								? "function(_r, _a){ return H.icSpecial" + n + "(rt, _ic, _r" + (n === 0 ? "" : ", _a[0]" + (n > 1 ? ", _a[1]" : "") + (n > 2 ? ", _a[2]" : "")) + "); }"
+							let origTail = "";
+							for (let k = 0; k < n && n <= 6; k++) origTail += ", _a[" + k + "]";
+							const origCall = n <= 6
+								? "function(_r, _a){ return H.icSpecial" + n + "(rt, _ic, _r" + origTail + "); }"
 								: "function(_r, _a){ return H.icSpecialN(rt, _ic, _r, _a); }";
 							if (ref.name === "<init>") {
 								bodyLines.push("{ " + (ia.setup ? ia.setup + " " : "") + "const _ic = C[" + cid + "]; const _nr = H.runReplaceWeaves(_mCtx, C[" + rwid + "], function(_r, _a){ (" + origCall + ")(_r, _a); return _r; }, " + o + ", " + caExpr + ", 'L" + ref.owner + ";', " + pc + "); if (_nr !== undefined && _nr !== " + o + " && sp > 0 && S[sp - 1] === " + o + ") S[sp - 1] = _nr; " + emitCancelCheck() + " }");
@@ -3085,7 +3146,7 @@
 							}
 							break;
 						}
-						if (n <= 3) {
+						if (n <= 6) {
 							const argList = n === 0 ? "" : (", " + ia.args.join(", "));
 							const callExpr = "(" + o + " != null && _ic.fn) ? _ic.fn(rt, " + o + argList + ") : H.icSpecial" + n + "(rt, _ic, " + o + argList + ")";
 							bodyLines.push("{ " + (ia.setup ? ia.setup + " " : "") + "const _ic = C[" + cid + "]; " + emitStoreRetExpr(pd.ret, callExpr) + " }");
@@ -3127,13 +3188,15 @@
 						if (replaceWeaves) {
 							const rwid = addConst(replaceWeaves);
 							const caExpr = n === 0 ? "H.EMPTY_ARGS" : ("[" + ia.args.join(",") + "]");
-							const origCall = n <= 4
-								? "function(_r, _a){ return H.icStatic" + n + "(rt, _ic" + (n === 0 ? "" : ", _a[0]" + (n > 1 ? ", _a[1]" : "") + (n > 2 ? ", _a[2]" : "") + (n > 3 ? ", _a[3]" : "")) + "); }"
+							let origTail = "";
+							for (let k = 0; k < n && n <= 7; k++) origTail += ", _a[" + k + "]";
+							const origCall = n <= 7
+								? "function(_r, _a){ return H.icStatic" + n + "(rt, _ic" + origTail + "); }"
 								: "function(_r, _a){ return H.icStaticN(rt, _ic, _a); }";
 							bodyLines.push("{ " + (ia.setup ? ia.setup + " " : "") + "const _ic = C[" + cid + "]; " + emitStoreRetExpr(pd.ret, "H.runReplaceWeaves(_mCtx, C[" + rwid + "], " + origCall + ", null, " + caExpr + ", '" + pd.ret + "', " + pc + ")") + " " + emitCancelCheck() + " }");
 							break;
 						}
-						if (n <= 4) {
+						if (n <= 7) {
 							const argList = n === 0 ? "" : (", " + ia.args.join(", "));
 							const callExpr = "_ic.fn ? _ic.fn(rt" + argList + ") : H.icStatic" + n + "(rt, _ic" + argList + ")";
 							bodyLines.push("{ " + (ia.setup ? ia.setup + " " : "") + "const _ic = C[" + cid + "]; " + emitStoreRetExpr(pd.ret, callExpr) + " }");
@@ -3144,9 +3207,74 @@
 						}
 						break;
 					}
-					case 0xBA: { // invokedynamic
+					case 0xBA: { // invokedynamic (inlined 0-arg LambdaMetafactory + simple StringConcatFactory)
 						const indy = cp[insn.idx];
 						const pd = parseMethodDescriptor(indy.descriptor);
+						const ia = popInvokeArgs(pd.params, false);
+						if (trackEx) bodyLines.push("epc = " + pc + ";");
+						const bsm = cls.bootstrapMethods && cls.bootstrapMethods[indy.bootstrapMethodAttrIndex];
+						const bOwner = bsm && bsm.methodRef ? bsm.methodRef.owner : null;
+						const bName = bsm && bsm.methodRef ? bsm.methodRef.name : null;
+
+						// Inline simple StringConcatFactory directly into JS string concatenation (zero array alloc)
+						if (bOwner === "java/lang/invoke/StringConcatFactory" && (bName === "makeConcat" || bName === "makeConcatWithConstants")) {
+							const emitConcatArg = function (expr, desc) {
+								if (desc === "Z") return "(" + expr + " ? 'true' : 'false')";
+								if (desc === "C") return "(typeof " + expr + " === 'string' ? " + expr + " : String.fromCharCode((" + expr + " | 0) & 65535))";
+								if (desc === "I" || desc === "B" || desc === "S") return "String(" + expr + " | 0)";
+								if (desc === "J") return "String(" + expr + ")";
+								if (desc === "F" || desc === "D") return "H.formatJavaFloat(" + expr + ")";
+								if (desc === "Ljava/lang/String;") return "(" + expr + " == null ? 'null' : (typeof " + expr + " === 'string' ? " + expr + " : rt.jvmToString(" + expr + ", 'Ljava/lang/String;')))";
+								return "rt.jvmToString(" + expr + ", 'Ljava/lang/Object;')";
+							};
+							let canInline = true;
+							const parts = [];
+							if (bName === "makeConcat") {
+								for (let ci = 0; ci < pd.params.length; ci++) {
+									parts.push(emitConcatArg(ia.args[ci], pd.params[ci]));
+								}
+							} else {
+								const recipe = bsm.args[0] ? String(bsm.args[0].value || "") : "";
+								let lit = "";
+								let aIdx = 0;
+								let cIdx = 1;
+								for (let ri = 0; ri < recipe.length; ri++) {
+									const ch = recipe.charCodeAt(ri);
+									if (ch === 1) {
+										if (lit) { parts.push("C[" + addConst(lit) + "]"); lit = ""; }
+										if (aIdx >= pd.params.length) { canInline = false; break; }
+										parts.push(emitConcatArg(ia.args[aIdx], pd.params[aIdx]));
+										aIdx++;
+									} else if (ch === 2) {
+										const cEntry = bsm.args[cIdx++];
+										if (!cEntry) {
+											lit += "null";
+										} else if (cEntry.tag === 7 || cEntry.tag === 17) {
+											canInline = false;
+											break;
+										} else if (cEntry.tag === 4 || cEntry.tag === 6) {
+											lit += formatJavaFloat(cEntry.value);
+										} else {
+											lit += String(cEntry.value !== undefined ? cEntry.value : "");
+										}
+									} else {
+										lit += recipe[ri];
+									}
+								}
+								if (lit) parts.push("C[" + addConst(lit) + "]");
+								if (aIdx !== pd.params.length) canInline = false;
+							}
+							if (canInline) {
+								const concatExpr = parts.length === 0 ? "''" : parts.join(" + ");
+								if (ia.setup) {
+									bodyLines.push("{ " + ia.setup + " " + emitStoreRetExpr(pd.ret, concatExpr) + " }");
+								} else {
+									bodyLines.push(emitStoreRetExpr(pd.ret, concatExpr));
+								}
+								break;
+							}
+						}
+
 						const siteObj = {
 							cls,
 							indy,
@@ -3155,9 +3283,11 @@
 							_concatPlan: null
 						};
 						const cid = addConst(siteObj);
-						const ia = popInvokeArgs(pd.params, false);
+						if (bOwner === "java/lang/invoke/LambdaMetafactory" && (bName === "metafactory" || bName === "altMetafactory") && pd.params.length === 0) {
+							bodyLines.push(emitStoreRetExpr(pd.ret, "(C[" + cid + "].cachedTarget || rt._invokeDynamic(C[" + cid + "], H.EMPTY_ARGS))"));
+							break;
+						}
 						const arrExpr = pd.params.length === 0 ? "H.EMPTY_ARGS" : ("[" + ia.args.join(",") + "]");
-						if (trackEx) bodyLines.push("epc = " + pc + ";");
 						if (ia.setup) {
 							bodyLines.push("{ " + ia.setup + " " + emitStoreRetExpr(pd.ret, "rt._invokeDynamic(C[" + cid + "], " + arrExpr + ")") + " }");
 						} else {
@@ -3223,26 +3353,39 @@
 							bodyLines.push("t0 = S[--sp]; if (t0 == null) throw rt.makeException('java/lang/NullPointerException', 'athrow null'); throw t0;");
 						}
 						break;
-					case 0xC0: { // checkcast
+					case 0xC0: { // checkcast with monomorphic IC
 						const cRef = cp[insn.idx];
-						const cid = addConst(cRef.name);
+						if (cRef.name === "java/lang/Object") {
+							break;
+						}
+						const cid = addConst({ tgt: cRef.name, cls: "", ok: 0, _inList: false });
 						if (trackEx) bodyLines.push("epc = " + pc + ";");
 						if (scalarStackMode) {
 							const topVar = "s" + (curSp - 1);
-							bodyLines.push("if (" + topVar + " != null && !rt.isInstanceOf(" + topVar + ", C[" + cid + "]) && !rt._canCastThroughStub(" + topVar + ", C[" + cid + "])) throw rt.makeException('java/lang/ClassCastException', rt._getClassName(" + topVar + ") + ' cannot be cast to ' + C[" + cid + "]);");
+							bodyLines.push("{ const _ic = C[" + cid + "]; if (" + topVar + " != null && !(" + topVar + ".__cls === _ic.cls && _ic.ok === 1 && !" + topVar + ".__interfaces)) H.icCheckCast(rt, _ic, " + topVar + "); }");
 						} else {
-							bodyLines.push("t0 = S[sp - 1]; if (t0 != null && !rt.isInstanceOf(t0, C[" + cid + "]) && !rt._canCastThroughStub(t0, C[" + cid + "])) throw rt.makeException('java/lang/ClassCastException', rt._getClassName(t0) + ' cannot be cast to ' + C[" + cid + "]);");
+							bodyLines.push("{ const _ic = C[" + cid + "]; t0 = S[sp - 1]; if (t0 != null && !(t0.__cls === _ic.cls && _ic.ok === 1 && !t0.__interfaces)) H.icCheckCast(rt, _ic, t0); }");
 						}
 						break;
 					}
-					case 0xC1: { // instanceof
+					case 0xC1: { // instanceof with monomorphic IC
 						const cRef = cp[insn.idx];
-						const cid = addConst(cRef.name);
+						if (cRef.name === "java/lang/Object") {
+							if (scalarStackMode) {
+								const oVar = "s" + (--curSp);
+								emitPush1(oVar + " != null ? 1 : 0");
+							} else {
+								bodyLines.push("t0 = S[--sp]; S[sp++] = t0 != null ? 1 : 0;");
+							}
+							break;
+						}
+						const cid = addConst({ tgt: cRef.name, cls: "", ok: 0, _inList: false });
 						if (scalarStackMode) {
 							const oVar = "s" + (--curSp);
-							emitPush1("rt.isInstanceOf(" + oVar + ", C[" + cid + "]) ? 1 : 0");
+							const dst = "s" + curSp; curSp++; bumpPeak();
+							bodyLines.push("{ const _ic = C[" + cid + "]; t0 = " + oVar + "; " + dst + " = t0 == null ? 0 : (t0.__cls === _ic.cls && _ic.ok !== 0 && !t0.__interfaces ? (_ic.ok > 0 ? 1 : 0) : H.icInstanceOf(rt, _ic, t0)); }");
 						} else {
-							bodyLines.push("t0 = S[--sp]; S[sp++] = rt.isInstanceOf(t0, C[" + cid + "]) ? 1 : 0;");
+							bodyLines.push("{ const _ic = C[" + cid + "]; t0 = S[--sp]; S[sp++] = t0 == null ? 0 : (t0.__cls === _ic.cls && _ic.ok !== 0 && !t0.__interfaces ? (_ic.ok > 0 ? 1 : 0) : H.icInstanceOf(rt, _ic, t0)); }");
 						}
 						break;
 					}
@@ -3325,11 +3468,12 @@
 
 			// Assemble final prologue + body + epilogue
 			const out = [];
-			const hoistCount = Math.min(C.length, 24);
+			const hoistCount = Math.min(C.length, 48);
+			let hoistHeader = "";
 			if (hoistCount > 0) {
 				const cDecls = new Array(hoistCount);
 				for (let ci = 0; ci < hoistCount; ci++) cDecls[ci] = "_c" + ci + " = C[" + ci + "]";
-				out.push("const " + cDecls.join(", ") + ";");
+				hoistHeader = "const " + cDecls.join(", ") + ";\n";
 			}
 			const cRefRe = hoistCount > 0 ? /C\[(\d+)\]/g : null;
 			function replaceHoistedC(line) {
@@ -3407,7 +3551,7 @@
 				}
 				out.push("}");
 			}
-			return { C, body: out.join("\n") };
+			return { C, hoistHeader, body: out.join("\n") };
 		}
 
 		let compiled = null;
@@ -3419,14 +3563,15 @@
 		}
 
 		const C = compiled.C;
+		const hoistHeader = compiled.hoistHeader;
 		const body = compiled.body;
 		let boundFn;
 		if (useDirectArgs) {
-			const directFactory = new Function("H", "C", "return function compiledDirect(rt, a0, a1, a2, a3) {\n" + body + "\n};");
+			const directFactory = new Function("H", "C", hoistHeader + "return function compiledDirect(rt, a0, a1, a2, a3, a4, a5, a6) {\n" + body + "\n};");
 			const directFn = directFactory(COMPILED_HELPERS, C);
 			boundFn = makeCompiledDirectWrapper(rt, directFn, totalArgs);
 		} else {
-			const arrayFactory = new Function("H", "C", "return function compiledArgs(rt, args) {\n" + body + "\n};");
+			const arrayFactory = new Function("H", "C", hoistHeader + "return function compiledArgs(rt, args) {\n" + body + "\n};");
 			const arrayFn = arrayFactory(COMPILED_HELPERS, C);
 			boundFn = makeCompiledArrayWrapper(rt, arrayFn);
 		}
@@ -3615,6 +3760,7 @@
 		sd: 0,
 		f2i,
 		f2l,
+		formatJavaFloat,
 		stepLimitError() {
 			const e = new Error("JVM step limit exceeded");
 			e.__jvmStepLimit = true;
@@ -3718,6 +3864,18 @@
 			const inv = resolveIcStatic(rt, ic);
 			return inv ? inv(rt, a0, a1, a2, a3) : rt._stubReturn(null, rt.resolveClassName(ic.o), rt.resolveMemberAlias(ic.o, ic.n), ic.d, [a0, a1, a2, a3]);
 		},
+		icStatic5(rt, ic, a0, a1, a2, a3, a4) {
+			const inv = resolveIcStatic(rt, ic);
+			return inv ? inv(rt, a0, a1, a2, a3, a4) : rt._stubReturn(null, rt.resolveClassName(ic.o), rt.resolveMemberAlias(ic.o, ic.n), ic.d, [a0, a1, a2, a3, a4]);
+		},
+		icStatic6(rt, ic, a0, a1, a2, a3, a4, a5) {
+			const inv = resolveIcStatic(rt, ic);
+			return inv ? inv(rt, a0, a1, a2, a3, a4, a5) : rt._stubReturn(null, rt.resolveClassName(ic.o), rt.resolveMemberAlias(ic.o, ic.n), ic.d, [a0, a1, a2, a3, a4, a5]);
+		},
+		icStatic7(rt, ic, a0, a1, a2, a3, a4, a5, a6) {
+			const inv = resolveIcStatic(rt, ic);
+			return inv ? inv(rt, a0, a1, a2, a3, a4, a5, a6) : rt._stubReturn(null, rt.resolveClassName(ic.o), rt.resolveMemberAlias(ic.o, ic.n), ic.d, [a0, a1, a2, a3, a4, a5, a6]);
+		},
 		icStaticN(rt, ic, arr) {
 			const inv = resolveIcStatic(rt, ic);
 			return inv ? inv(rt, arr) : rt._stubReturn(null, rt.resolveClassName(ic.o), rt.resolveMemberAlias(ic.o, ic.n), ic.d, arr);
@@ -3737,6 +3895,18 @@
 		icSpecial3(rt, ic, obj, a0, a1, a2) {
 			const inv = resolveIcSpecial(rt, ic, obj);
 			return inv ? inv(rt, obj, a0, a1, a2) : rt._stubReturn(obj, rt.resolveClassName(ic.o), rt.resolveMemberAlias(ic.o, ic.n), ic.d, [a0, a1, a2]);
+		},
+		icSpecial4(rt, ic, obj, a0, a1, a2, a3) {
+			const inv = resolveIcSpecial(rt, ic, obj);
+			return inv ? inv(rt, obj, a0, a1, a2, a3) : rt._stubReturn(obj, rt.resolveClassName(ic.o), rt.resolveMemberAlias(ic.o, ic.n), ic.d, [a0, a1, a2, a3]);
+		},
+		icSpecial5(rt, ic, obj, a0, a1, a2, a3, a4) {
+			const inv = resolveIcSpecial(rt, ic, obj);
+			return inv ? inv(rt, obj, a0, a1, a2, a3, a4) : rt._stubReturn(obj, rt.resolveClassName(ic.o), rt.resolveMemberAlias(ic.o, ic.n), ic.d, [a0, a1, a2, a3, a4]);
+		},
+		icSpecial6(rt, ic, obj, a0, a1, a2, a3, a4, a5) {
+			const inv = resolveIcSpecial(rt, ic, obj);
+			return inv ? inv(rt, obj, a0, a1, a2, a3, a4, a5) : rt._stubReturn(obj, rt.resolveClassName(ic.o), rt.resolveMemberAlias(ic.o, ic.n), ic.d, [a0, a1, a2, a3, a4, a5]);
 		},
 		icSpecialN(rt, ic, obj, arr) {
 			const inv = resolveIcSpecial(rt, ic, obj);
@@ -3813,6 +3983,60 @@
 			if (r.kind === 1) return r.invoker(rt, obj, a0, a1, a2);
 			if (r.kind === 2) return r.jsFn.call(obj, a0, a1, a2);
 			return rt._stubReturn(obj, r.clsName, r.rName, ic.d, [a0, a1, a2]);
+		},
+		icVirt4(rt, ic, obj, a0, a1, a2, a3) {
+			if (obj != null) {
+				if (obj.__proxyHandler && !isNonProxyObjectMethod(ic.n)) {
+					return rt._invokeReflectProxy(obj, ic.o, ic.n, ic.d, [a0, a1, a2, a3]);
+				}
+				if (obj.__samMethodMap) {
+					const lfn = lookupLambdaFn(rt, ic, obj);
+					if (lfn) return lfn.call(obj, a0, a1, a2, a3);
+				} else {
+					const pfn = lookupPicFn(ic, obj);
+					if (pfn) return pfn(rt, obj, a0, a1, a2, a3);
+				}
+			}
+			const r = resolveIcVirt(rt, ic, obj);
+			if (r.kind === 1) return r.invoker(rt, obj, a0, a1, a2, a3);
+			if (r.kind === 2) return r.jsFn.call(obj, a0, a1, a2, a3);
+			return rt._stubReturn(obj, r.clsName, r.rName, ic.d, [a0, a1, a2, a3]);
+		},
+		icVirt5(rt, ic, obj, a0, a1, a2, a3, a4) {
+			if (obj != null) {
+				if (obj.__proxyHandler && !isNonProxyObjectMethod(ic.n)) {
+					return rt._invokeReflectProxy(obj, ic.o, ic.n, ic.d, [a0, a1, a2, a3, a4]);
+				}
+				if (obj.__samMethodMap) {
+					const lfn = lookupLambdaFn(rt, ic, obj);
+					if (lfn) return lfn.call(obj, a0, a1, a2, a3, a4);
+				} else {
+					const pfn = lookupPicFn(ic, obj);
+					if (pfn) return pfn(rt, obj, a0, a1, a2, a3, a4);
+				}
+			}
+			const r = resolveIcVirt(rt, ic, obj);
+			if (r.kind === 1) return r.invoker(rt, obj, a0, a1, a2, a3, a4);
+			if (r.kind === 2) return r.jsFn.call(obj, a0, a1, a2, a3, a4);
+			return rt._stubReturn(obj, r.clsName, r.rName, ic.d, [a0, a1, a2, a3, a4]);
+		},
+		icVirt6(rt, ic, obj, a0, a1, a2, a3, a4, a5) {
+			if (obj != null) {
+				if (obj.__proxyHandler && !isNonProxyObjectMethod(ic.n)) {
+					return rt._invokeReflectProxy(obj, ic.o, ic.n, ic.d, [a0, a1, a2, a3, a4, a5]);
+				}
+				if (obj.__samMethodMap) {
+					const lfn = lookupLambdaFn(rt, ic, obj);
+					if (lfn) return lfn.call(obj, a0, a1, a2, a3, a4, a5);
+				} else {
+					const pfn = lookupPicFn(ic, obj);
+					if (pfn) return pfn(rt, obj, a0, a1, a2, a3, a4, a5);
+				}
+			}
+			const r = resolveIcVirt(rt, ic, obj);
+			if (r.kind === 1) return r.invoker(rt, obj, a0, a1, a2, a3, a4, a5);
+			if (r.kind === 2) return r.jsFn.call(obj, a0, a1, a2, a3, a4, a5);
+			return rt._stubReturn(obj, r.clsName, r.rName, ic.d, [a0, a1, a2, a3, a4, a5]);
 		},
 		icVirtN(rt, ic, obj, arr) {
 			if (obj != null) {
@@ -3948,9 +4172,10 @@
 				return obj.__fields[rName];
 			}
 			if (!isReservedFieldKey(rName) && typeof obj === "object" && rName in obj && typeof obj[rName] !== "function") {
-				if (!hasTraps && typeof obj.__cls === "string" && obj.__cls.length > 0 && (!cls.isNative || !(rName in cls.methods))) {
+				if (typeof obj.__cls === "string" && obj.__cls.length > 0 && (!cls.isNative || !(rName in cls.methods))) {
 					ic.cls = obj.__cls;
 					ic.fn = rName;
+					ic.get = null;
 					ic.mode = 1;
 					trackIC(rt, ic);
 				}
@@ -3961,9 +4186,10 @@
 					return obj.__fields[ic.n];
 				}
 				if (!isReservedFieldKey(ic.n) && typeof obj === "object" && ic.n in obj && typeof obj[ic.n] !== "function") {
-					if (!hasTraps && typeof obj.__cls === "string" && obj.__cls.length > 0 && (!cls.isNative || !(ic.n in cls.methods))) {
+					if (typeof obj.__cls === "string" && obj.__cls.length > 0 && (!cls.isNative || !(ic.n in cls.methods))) {
 						ic.cls = obj.__cls;
 						ic.fn = ic.n;
+						ic.get = null;
 						ic.mode = 1;
 						trackIC(rt, ic);
 					}
@@ -4002,9 +4228,10 @@
 				obj.__fields[rName] = val;
 			} else {
 				obj[rName] = val;
-				if (!hasTraps && typeof obj.__cls === "string" && obj.__cls.length > 0 && (!cls.isNative || !(rName in cls.methods))) {
+				if (typeof obj.__cls === "string" && obj.__cls.length > 0 && (!cls.isNative || !(rName in cls.methods))) {
 					ic.cls = obj.__cls;
 					ic.fn = rName;
+					ic.set = null;
 					ic.mode = 1;
 					trackIC(rt, ic);
 				}
@@ -4018,6 +4245,26 @@
 				trackIC(rt, ic);
 			}
 			return alloc();
+		},
+		icCheckCast(rt, ic, obj) {
+			if (rt.isInstanceOf(obj, ic.tgt) || rt._canCastThroughStub(obj, ic.tgt)) {
+				if (typeof obj === "object" && typeof obj.__cls === "string" && obj.__cls.length > 0 && !obj.__interfaces) {
+					ic.cls = obj.__cls;
+					ic.ok = 1;
+					trackIC(rt, ic);
+				}
+				return;
+			}
+			throw rt.makeException("java/lang/ClassCastException", rt._getClassName(obj) + " cannot be cast to " + ic.tgt);
+		},
+		icInstanceOf(rt, ic, obj) {
+			const res = rt.isInstanceOf(obj, ic.tgt) ? 1 : 0;
+			if (typeof obj === "object" && typeof obj.__cls === "string" && obj.__cls.length > 0 && !obj.__interfaces) {
+				ic.cls = obj.__cls;
+				ic.ok = res ? 1 : -1;
+				trackIC(rt, ic);
+			}
+			return res;
 		},
 		iaload(rt, arr, idx) { return arr[checkArrayAccess(rt, arr, idx)] | 0; },
 		laload(rt, arr, idx) { const v = arr[checkArrayAccess(rt, arr, idx)]; return typeof v === "bigint" ? v : BigInt(v || 0); },
@@ -4982,10 +5229,20 @@
 					if (src == null || dst == null) throw rt.makeException("java/lang/NullPointerException", "arraycopy null");
 					const len = length | 0;
 					if (len <= 0) return;
-					if (src === dst && dstPos > srcPos) {
-						for (let i = len - 1; i >= 0; i--) dst[dstPos + i] = src[srcPos + i];
+					const sPos = srcPos | 0;
+					const dPos = dstPos | 0;
+					if (ArrayBuffer.isView(src) && ArrayBuffer.isView(dst) && src.constructor === dst.constructor && sPos >= 0 && dPos >= 0 && sPos + len <= src.length && dPos + len <= dst.length) {
+						if (src === dst) {
+							dst.copyWithin(dPos, sPos, sPos + len);
+						} else {
+							dst.set(src.subarray(sPos, sPos + len), dPos);
+						}
+						return;
+					}
+					if (src === dst && dPos > sPos) {
+						for (let i = len - 1; i >= 0; i--) dst[dPos + i] = src[sPos + i];
 					} else {
-						for (let i = 0; i < len; i++) dst[dstPos + i] = src[srcPos + i];
+						for (let i = 0; i < len; i++) dst[dPos + i] = src[sPos + i];
 					}
 				},
 				"identityHashCode(Ljava/lang/Object;)I": function (o) { return rt._identityHash(o); },
@@ -5058,16 +5315,19 @@
 					return out;
 				},
 				"copyOfRange": function (arr, from, to) {
-					const n = Math.max(0, (to | 0) - (from | 0));
+					const f = from | 0;
+					const n = Math.max(0, (to | 0) - f);
 					if (ArrayBuffer.isView(arr)) {
 						const out = new arr.constructor(n);
-						for (let i = 0; i < n && from + i < arr.length; i++) out[i] = arr[from + i];
+						if (n > 0 && f >= 0 && f < arr.length) {
+							out.set(arr.subarray(f, Math.min(arr.length, f + n)), 0);
+						}
 						out.__cls = arr.__cls;
 						out.__elemType = arr.__elemType;
 						return out;
 					}
 					const out = new Array(n).fill(null);
-					for (let i = 0; i < n && from + i < arr.length; i++) out[i] = arr[from + i];
+					for (let i = 0; i < n && f + i < arr.length; i++) out[i] = arr[f + i];
 					out.__cls = arr.__cls || "[Ljava/lang/Object;";
 					out.__elemType = arr.__elemType;
 					return out;
@@ -5077,7 +5337,8 @@
 					if (arguments.length === 2) {
 						arr.fill(a);
 					} else {
-						for (let i = a | 0; i < (b | 0); i++) arr[i] = c;
+						const s = a | 0, e = b | 0;
+						if (s < e) arr.fill(c, s, e);
 					}
 				},
 				"equals": function (a, b) {
@@ -10831,7 +11092,8 @@
 		const aliases = new Map();
 		const memberAliases = new Map(); // owner -> Map(fromName -> toName)
 		const resolvedNameCache = new Map();
-		const assignCache = new Map();
+		const assignCache = new Map(); // src -> Map(tgt -> boolean)
+		let assignCacheCount = 0;
 		const modOwned = new Map(); // modId -> { classes, pending, resources, subModIds, services, mutations }
 		const classObjects = new Map();
 		const hooks = new Map(); // hookName -> Array<{ modId, fn }>
@@ -10917,6 +11179,7 @@
 			cacheEpoch++;
 			resolvedNameCache.clear();
 			assignCache.clear();
+			assignCacheCount = 0;
 			if (rt._genericInfoCache && typeof rt._genericInfoCache.clear === "function") {
 				rt._genericInfoCache.clear();
 			}
@@ -10935,6 +11198,7 @@
 					ic.get = null;
 					ic.set = null;
 					ic.ck = null;
+					if ("ok" in ic) ic.ok = 0;
 					ic._inList = false;
 				}
 				activeICs.length = 0;
@@ -10963,6 +11227,24 @@
 
 			parseMethodDescriptor,
 			_invalidateCaches: invalidateCaches,
+
+			_bindCompiledInstance(ffn, target, arity) {
+				const dFn = ffn && ffn.__direct;
+				if (!dFn) return null;
+				const effArity = arity >= 0 ? arity : ((ffn.__directArity | 0) - 1);
+				if (effArity < 0 || effArity > 6) return null;
+				const selfRt = this;
+				switch (effArity) {
+					case 0: return function () { const s = COMPILED_HELPERS.sd; try { return dFn(selfRt, target); } catch (e) { COMPILED_HELPERS.sd = s; throw e; } };
+					case 1: return function (a0) { const s = COMPILED_HELPERS.sd; try { return dFn(selfRt, target, a0); } catch (e) { COMPILED_HELPERS.sd = s; throw e; } };
+					case 2: return function (a0, a1) { const s = COMPILED_HELPERS.sd; try { return dFn(selfRt, target, a0, a1); } catch (e) { COMPILED_HELPERS.sd = s; throw e; } };
+					case 3: return function (a0, a1, a2) { const s = COMPILED_HELPERS.sd; try { return dFn(selfRt, target, a0, a1, a2); } catch (e) { COMPILED_HELPERS.sd = s; throw e; } };
+					case 4: return function (a0, a1, a2, a3) { const s = COMPILED_HELPERS.sd; try { return dFn(selfRt, target, a0, a1, a2, a3); } catch (e) { COMPILED_HELPERS.sd = s; throw e; } };
+					case 5: return function (a0, a1, a2, a3, a4) { const s = COMPILED_HELPERS.sd; try { return dFn(selfRt, target, a0, a1, a2, a3, a4); } catch (e) { COMPILED_HELPERS.sd = s; throw e; } };
+					case 6: return function (a0, a1, a2, a3, a4, a5) { const s = COMPILED_HELPERS.sd; try { return dFn(selfRt, target, a0, a1, a2, a3, a4, a5); } catch (e) { COMPILED_HELPERS.sd = s; throw e; } };
+					default: return null;
+				}
+			},
 
 			_getSystemClassLoader() {
 				if (!systemClassLoaderObj) {
@@ -12778,9 +13060,11 @@
 				const tgt = this.resolveClassName(targetName);
 				if (src === tgt) return true;
 				if (tgt === "java/lang/Object") return true;
-				const cacheKey = src + "\0" + tgt;
-				const cached = assignCache.get(cacheKey);
-				if (cached !== undefined) return cached;
+				let bySrc = assignCache.get(src);
+				if (bySrc !== undefined) {
+					const cached = bySrc.get(tgt);
+					if (cached !== undefined) return cached;
+				}
 				let res = false;
 				if (src.charCodeAt(0) === 91) {
 					if (tgt === "java/lang/Cloneable" || tgt === "java/io/Serializable") {
@@ -12811,7 +13095,14 @@
 						}
 					}
 				}
-				if (assignCache.size < 4096) assignCache.set(cacheKey, res);
+				if (assignCacheCount < 4096) {
+					if (bySrc === undefined) {
+						bySrc = new Map();
+						assignCache.set(src, bySrc);
+					}
+					bySrc.set(tgt, res);
+					assignCacheCount++;
+				}
 				return res;
 			},
 
@@ -13201,12 +13492,14 @@
 
 			_invokeMethodHandle(mh, allArgs, callParamDescs, expectedRetDesc) {
 				const kind = mh.referenceKind;
-				const implDesc = parseMethodDescriptor(mh.descriptor);
+				const implDesc = mh._parsedDesc || (mh._parsedDesc = parseMethodDescriptor(mh.descriptor));
 				const self = this;
 
 				function adaptArgs(rawArgs, startIdx) {
-					const out = new Array(implDesc.params.length);
-					for (let i = 0; i < implDesc.params.length; i++) {
+					const n = implDesc.params.length;
+					if (n === 0) return EMPTY_ARGS;
+					const out = new Array(n);
+					for (let i = 0; i < n; i++) {
 						const raw = rawArgs[startIdx + i];
 						const fromDesc = callParamDescs ? callParamDescs[startIdx + i] : null;
 						out[i] = self._adaptValue(raw, fromDesc, implDesc.params[i]);
@@ -13258,89 +13551,432 @@
 				const bOwner = bsm.methodRef.owner;
 				const bName = bsm.methodRef.name;
 
-				// 1. LambdaMetafactory.metafactory & altMetafactory
+				// 1. LambdaMetafactory.metafactory & altMetafactory (cached site plan + zero-alloc direct invoker)
 				if (bOwner === "java/lang/invoke/LambdaMetafactory" && (bName === "metafactory" || bName === "altMetafactory")) {
 					if (args.length === 0 && site.cachedTarget) {
 						return site.cachedTarget;
 					}
-					const samType = bsm.args[0];
-					const implMh = bsm.args[1];
-					const instType = bsm.args[2] || samType;
-					const samIface = this.resolveClassName(descToInternalName(site.parsedDesc.ret));
-					const extraIfaces = [samIface];
-					const bridgeDescs = [];
+					let plan = site._lambdaPlan;
+					if (!plan || plan.epoch !== cacheEpoch) {
+						const samType = bsm.args[0];
+						const implMh = bsm.args[1];
+						const instType = bsm.args[2] || samType;
+						const samIface = this.resolveClassName(descToInternalName(site.parsedDesc.ret));
+						const extraIfaces = [samIface];
+						const bridgeDescs = [];
 
-					if (bName === "altMetafactory" && bsm.args.length > 3) {
-						const flags = bsm.args[3] ? (bsm.args[3].value | 0) : 0;
-						let aIdx = 4;
-						if ((flags & 1) !== 0) extraIfaces.push("java/io/Serializable");
-						if ((flags & 2) !== 0 && aIdx < bsm.args.length) {
-							const mCount = bsm.args[aIdx++].value | 0;
-							for (let m = 0; m < mCount && aIdx < bsm.args.length; m++) {
-								const mc = bsm.args[aIdx++];
-								if (mc && mc.name) extraIfaces.push(this.resolveClassName(mc.name));
+						if (bName === "altMetafactory" && bsm.args.length > 3) {
+							const flags = bsm.args[3] ? (bsm.args[3].value | 0) : 0;
+							let aIdx = 4;
+							if ((flags & 1) !== 0) extraIfaces.push("java/io/Serializable");
+							if ((flags & 2) !== 0 && aIdx < bsm.args.length) {
+								const mCount = bsm.args[aIdx++].value | 0;
+								for (let m = 0; m < mCount && aIdx < bsm.args.length; m++) {
+									const mc = bsm.args[aIdx++];
+									if (mc && mc.name) extraIfaces.push(this.resolveClassName(mc.name));
+								}
+							}
+							if ((flags & 4) !== 0 && aIdx < bsm.args.length) {
+								const bCount = bsm.args[aIdx++].value | 0;
+								for (let br = 0; br < bCount && aIdx < bsm.args.length; br++) {
+									const mt = bsm.args[aIdx++];
+									if (mt && mt.descriptor) bridgeDescs.push(mt.descriptor);
+								}
 							}
 						}
-						if ((flags & 4) !== 0 && aIdx < bsm.args.length) {
-							const bCount = bsm.args[aIdx++].value | 0;
-							for (let br = 0; br < bCount && aIdx < bsm.args.length; br++) {
-								const mt = bsm.args[aIdx++];
-								if (mt && mt.descriptor) bridgeDescs.push(mt.descriptor);
+
+						const samName = indy.name;
+						const capturedDescs = site.parsedDesc.params;
+						const samParsed = parseMethodDescriptor(samType.descriptor);
+						const instParsed = parseMethodDescriptor(instType.descriptor);
+						const implDesc = implMh._parsedDesc || (implMh._parsedDesc = parseMethodDescriptor(implMh.descriptor));
+						const allCallDescs = capturedDescs.concat(instParsed.params);
+
+						const keySet = new Set();
+						keySet.add(samName + samType.descriptor);
+						keySet.add(samName + this.canonicalizeDescriptor(samType.descriptor));
+						keySet.add(samName + instType.descriptor);
+						keySet.add(samName + this.canonicalizeDescriptor(instType.descriptor));
+						keySet.add(samName);
+						for (let br = 0; br < bridgeDescs.length; br++) {
+							keySet.add(samName + bridgeDescs[br]);
+							keySet.add(samName + this.canonicalizeDescriptor(bridgeDescs[br]));
+						}
+						const samKeys = Array.from(keySet);
+
+						const needsAdapt = function (fromD, toD) {
+							if (!fromD || !toD || fromD === toD || toD === "V") return false;
+							const fCh = fromD.charCodeAt(0);
+							const tCh = toD.charCodeAt(0);
+							return (fCh !== 76 && fCh !== 91) || (tCh !== 76 && tCh !== 91);
+						};
+						const kind = implMh.referenceKind;
+						const startIdx = (kind === 5 || kind === 7 || kind === 9) ? 1 : 0;
+						const implN = implDesc.params.length;
+						let canFast = (kind === 5 || kind === 6 || kind === 7 || kind === 9)
+							&& allCallDescs.length === startIdx + implN
+							&& samParsed.params.length === instParsed.params.length;
+						if (canFast) {
+							for (let i = 0; i < samParsed.params.length; i++) {
+								if (needsAdapt(samParsed.params[i], instParsed.params[i])) { canFast = false; break; }
 							}
 						}
-					}
-
-					const captured = args.slice();
-					const capturedDescs = site.parsedDesc.params;
-					const samParsed = parseMethodDescriptor(samType.descriptor);
-					const instParsed = parseMethodDescriptor(instType.descriptor);
-					const allCallDescs = capturedDescs.concat(instParsed.params);
-					const self = this;
-
-					const jsCallable = function lambdaInvoke() {
-						const callArgs = new Array(captured.length + arguments.length);
-						for (let i = 0; i < captured.length; i++) callArgs[i] = captured[i];
-						for (let i = 0; i < arguments.length; i++) {
-							const raw = arguments[i];
-							const fromD = samParsed.params[i];
-							const toD = instParsed.params[i];
-							callArgs[captured.length + i] = self._adaptValue(raw, fromD, toD);
+						if (canFast) {
+							for (let i = 0; i < implN; i++) {
+								if (needsAdapt(allCallDescs[startIdx + i], implDesc.params[i])) { canFast = false; break; }
+							}
 						}
-						return self._invokeMethodHandle(implMh, callArgs, allCallDescs, samParsed.ret);
-					};
+						if (canFast) {
+							if (samParsed.ret === "V") {
+								if (implDesc.ret !== "V") canFast = false;
+							} else if (needsAdapt(implDesc.ret, samParsed.ret)) {
+								canFast = false;
+							}
+						}
 
-					const samMethodMap = Object.create(null);
-					const samName = indy.name;
-					samMethodMap[samName + samType.descriptor] = jsCallable;
-					samMethodMap[samName + this.canonicalizeDescriptor(samType.descriptor)] = jsCallable;
-					samMethodMap[samName + instType.descriptor] = jsCallable;
-					samMethodMap[samName + this.canonicalizeDescriptor(instType.descriptor)] = jsCallable;
-					samMethodMap[samName] = jsCallable;
-					for (let br = 0; br < bridgeDescs.length; br++) {
-						samMethodMap[samName + bridgeDescs[br]] = jsCallable;
-						samMethodMap[samName + this.canonicalizeDescriptor(bridgeDescs[br])] = jsCallable;
-					}
-
-					if (!site._lambdaMeta) {
-						site._lambdaMeta = {
-							ownerName: cls.name,
+						plan = {
+							epoch: cacheEpoch,
 							samIface,
 							extraIfaces,
 							samName,
-							samDesc: samType.descriptor,
-							instDesc: instType.descriptor
+							samKeys,
+							samParsed,
+							instParsed,
+							implMh,
+							implDesc,
+							allCallDescs,
+							capN: capturedDescs.length,
+							samN: samParsed.params.length,
+							kind,
+							implN,
+							canFast,
+							inv: null,
+							invEpoch: 0,
+							vCls: "",
+							vIsStr: false,
+							vInv: null,
+							vEpoch: 0
+						};
+						site._lambdaPlan = plan;
+						if (!site._lambdaMeta) {
+							site._lambdaMeta = {
+								ownerName: cls.name,
+								samIface,
+								extraIfaces,
+								samName,
+								samDesc: samType.descriptor,
+								instDesc: instType.descriptor
+							};
+						}
+					}
+
+					const self = this;
+					const implMh = plan.implMh;
+					const samParsed = plan.samParsed;
+					const instParsed = plan.instParsed;
+					const allCallDescs = plan.allCallDescs;
+					const capN = args.length;
+					const samN = plan.samN;
+					let jsCallable = null;
+
+					if (plan.canFast && capN === plan.capN) {
+						const kind = plan.kind;
+						const implN = plan.implN;
+						if (kind === 6 && implN <= 7) {
+							const getStaticInv = function () {
+								if (plan.invEpoch === cacheEpoch && plan.inv) return plan.inv;
+								const tCls = self.loadClass(implMh.owner);
+								const rName = self.resolveMemberAlias(implMh.owner, implMh.name);
+								const found = self._lookupMethodHierarchy(tCls, rName, implMh.descriptor, false)
+									|| (rName !== implMh.name ? self._lookupMethodHierarchy(tCls, implMh.name, implMh.descriptor, false) : null);
+								if (!found) return null;
+								const inv = makeStaticInvoker(found, implN);
+								if (tCls.initState === 2) {
+									plan.inv = inv;
+									plan.invEpoch = cacheEpoch;
+								}
+								return inv;
+							};
+							if (capN === 0) {
+								if (samN === 0) {
+									jsCallable = function lambdaS0() {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getStaticInv();
+										if (!inv) return self._invokeMethodHandle(implMh, EMPTY_ARGS, allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 1) {
+									jsCallable = function lambdaS1(a0) {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getStaticInv();
+										if (!inv) return self._invokeMethodHandle(implMh, [a0], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, a0); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 2) {
+									jsCallable = function lambdaS2(a0, a1) {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getStaticInv();
+										if (!inv) return self._invokeMethodHandle(implMh, [a0, a1], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, a0, a1); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 3) {
+									jsCallable = function lambdaS3(a0, a1, a2) {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getStaticInv();
+										if (!inv) return self._invokeMethodHandle(implMh, [a0, a1, a2], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, a0, a1, a2); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 4) {
+									jsCallable = function lambdaS4(a0, a1, a2, a3) {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getStaticInv();
+										if (!inv) return self._invokeMethodHandle(implMh, [a0, a1, a2, a3], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, a0, a1, a2, a3); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								}
+							} else if (capN === 1) {
+								const c0 = args[0];
+								if (samN === 0) {
+									jsCallable = function lambdaSC10() {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getStaticInv();
+										if (!inv) return self._invokeMethodHandle(implMh, [c0], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 1) {
+									jsCallable = function lambdaSC11(a0) {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getStaticInv();
+										if (!inv) return self._invokeMethodHandle(implMh, [c0, a0], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0, a0); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 2) {
+									jsCallable = function lambdaSC12(a0, a1) {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getStaticInv();
+										if (!inv) return self._invokeMethodHandle(implMh, [c0, a0, a1], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0, a0, a1); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 3) {
+									jsCallable = function lambdaSC13(a0, a1, a2) {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getStaticInv();
+										if (!inv) return self._invokeMethodHandle(implMh, [c0, a0, a1, a2], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0, a0, a1, a2); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								}
+							} else if (capN === 2) {
+								const c0 = args[0], c1 = args[1];
+								if (samN === 0) {
+									jsCallable = function lambdaSC20() {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getStaticInv();
+										if (!inv) return self._invokeMethodHandle(implMh, [c0, c1], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0, c1); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 1) {
+									jsCallable = function lambdaSC21(a0) {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getStaticInv();
+										if (!inv) return self._invokeMethodHandle(implMh, [c0, c1, a0], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0, c1, a0); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 2) {
+									jsCallable = function lambdaSC22(a0, a1) {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getStaticInv();
+										if (!inv) return self._invokeMethodHandle(implMh, [c0, c1, a0, a1], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0, c1, a0, a1); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								}
+							}
+						} else if (kind === 7 && implN <= 6 && capN >= 1) {
+							const getSpecialInv = function () {
+								if (plan.invEpoch === cacheEpoch && plan.inv) return plan.inv;
+								const tCls = self.loadClass(implMh.owner);
+								const rName = self.resolveMemberAlias(implMh.owner, implMh.name);
+								const found = self._lookupMethodHierarchy(tCls, rName, implMh.descriptor, true)
+									|| (rName !== implMh.name ? self._lookupMethodHierarchy(tCls, implMh.name, implMh.descriptor, true) : null);
+								if (!found) return null;
+								const inv = makeInstanceInvoker(found, implN);
+								plan.inv = inv;
+								plan.invEpoch = cacheEpoch;
+								return inv;
+							};
+							if (capN === 1) {
+								const c0 = args[0];
+								if (samN === 0) {
+									jsCallable = function lambdaSp10() {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getSpecialInv();
+										if (!inv || c0 == null) return self._invokeMethodHandle(implMh, [c0], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 1) {
+									jsCallable = function lambdaSp11(a0) {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getSpecialInv();
+										if (!inv || c0 == null) return self._invokeMethodHandle(implMh, [c0, a0], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0, a0); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 2) {
+									jsCallable = function lambdaSp12(a0, a1) {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getSpecialInv();
+										if (!inv || c0 == null) return self._invokeMethodHandle(implMh, [c0, a0, a1], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0, a0, a1); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 3) {
+									jsCallable = function lambdaSp13(a0, a1, a2) {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getSpecialInv();
+										if (!inv || c0 == null) return self._invokeMethodHandle(implMh, [c0, a0, a1, a2], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0, a0, a1, a2); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								}
+							} else if (capN === 2) {
+								const c0 = args[0], c1 = args[1];
+								if (samN === 0) {
+									jsCallable = function lambdaSp20() {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getSpecialInv();
+										if (!inv || c0 == null) return self._invokeMethodHandle(implMh, [c0, c1], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0, c1); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 1) {
+									jsCallable = function lambdaSp21(a0) {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getSpecialInv();
+										if (!inv || c0 == null) return self._invokeMethodHandle(implMh, [c0, c1, a0], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0, c1, a0); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 2) {
+									jsCallable = function lambdaSp22(a0, a1) {
+										const inv = (plan.invEpoch === cacheEpoch && plan.inv) || getSpecialInv();
+										if (!inv || c0 == null) return self._invokeMethodHandle(implMh, [c0, c1, a0, a1], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0, c1, a0, a1); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								}
+							}
+						} else if ((kind === 5 || kind === 9) && implN <= 3) {
+							const getVirtInv = function (recv) {
+								if (recv == null) return null;
+								if (plan.vEpoch === cacheEpoch && plan.vInv && ((recv.__cls === plan.vCls && !recv.__samMethodMap && !recv.__proxyHandler) || (typeof recv === "string" && plan.vIsStr))) {
+									return plan.vInv;
+								}
+								if (recv.__samMethodMap || recv.__proxyHandler) return null;
+								const rClsName = self._getClassName(recv);
+								const rCls = self._resolveClassNoInit(rClsName);
+								const rName = implMh.owner ? self.resolveMemberAlias(implMh.owner, implMh.name) : self.resolveMemberAlias(rClsName, implMh.name);
+								let found = self._lookupMethodHierarchy(rCls, rName, implMh.descriptor, true)
+									|| (rName !== implMh.name ? self._lookupMethodHierarchy(rCls, implMh.name, implMh.descriptor, true) : null);
+								if (!found && kind === 9) {
+									found = self._lookupMethodHierarchy(self._resolveClassNoInit(implMh.owner), rName, implMh.descriptor, true);
+								}
+								if (!found) return null;
+								const inv = makeInstanceInvoker(found, implN);
+								if (typeof recv === "string") {
+									plan.vCls = "java/lang/String";
+									plan.vIsStr = true;
+									plan.vInv = inv;
+									plan.vEpoch = cacheEpoch;
+								} else if (typeof recv.__cls === "string" && recv.__cls.length > 0) {
+									plan.vCls = recv.__cls;
+									plan.vIsStr = false;
+									plan.vInv = inv;
+									plan.vEpoch = cacheEpoch;
+								}
+								return inv;
+							};
+							if (capN === 1) {
+								const c0 = args[0];
+								if (samN === 0) {
+									jsCallable = function lambdaV10() {
+										const inv = getVirtInv(c0);
+										if (!inv) return self._invokeMethodHandle(implMh, [c0], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 1) {
+									jsCallable = function lambdaV11(a0) {
+										const inv = getVirtInv(c0);
+										if (!inv) return self._invokeMethodHandle(implMh, [c0, a0], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0, a0); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 2) {
+									jsCallable = function lambdaV12(a0, a1) {
+										const inv = getVirtInv(c0);
+										if (!inv) return self._invokeMethodHandle(implMh, [c0, a0, a1], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0, a0, a1); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 3) {
+									jsCallable = function lambdaV13(a0, a1, a2) {
+										const inv = getVirtInv(c0);
+										if (!inv) return self._invokeMethodHandle(implMh, [c0, a0, a1, a2], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, c0, a0, a1, a2); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								}
+							} else if (capN === 0) {
+								if (samN === 1) {
+									jsCallable = function lambdaV01(a0) {
+										const inv = getVirtInv(a0);
+										if (!inv) return self._invokeMethodHandle(implMh, [a0], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, a0); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 2) {
+									jsCallable = function lambdaV02(a0, a1) {
+										const inv = getVirtInv(a0);
+										if (!inv) return self._invokeMethodHandle(implMh, [a0, a1], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, a0, a1); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								} else if (samN === 3) {
+									jsCallable = function lambdaV03(a0, a1, a2) {
+										const inv = getVirtInv(a0);
+										if (!inv) return self._invokeMethodHandle(implMh, [a0, a1, a2], allCallDescs, samParsed.ret);
+										const s = COMPILED_HELPERS.sd;
+										try { return inv(self, a0, a1, a2); } catch (e) { COMPILED_HELPERS.sd = s; throw e; }
+									};
+								}
+							}
+						}
+					}
+
+					if (!jsCallable) {
+						const captured = capN === 0 ? EMPTY_ARGS : args.slice();
+						jsCallable = function lambdaInvoke() {
+							const callArgs = new Array(captured.length + arguments.length);
+							for (let i = 0; i < captured.length; i++) callArgs[i] = captured[i];
+							for (let i = 0; i < arguments.length; i++) {
+								const raw = arguments[i];
+								const fromD = samParsed.params[i];
+								const toD = instParsed.params[i];
+								callArgs[captured.length + i] = self._adaptValue(raw, fromD, toD);
+							}
+							return self._invokeMethodHandle(implMh, callArgs, allCallDescs, samParsed.ret);
 						};
 					}
+
+					const samMethodMap = Object.create(null);
+					const samKeys = plan.samKeys;
+					for (let ki = 0; ki < samKeys.length; ki++) {
+						samMethodMap[samKeys[ki]] = jsCallable;
+					}
 					const proxy = {
-						__cls: samIface,
-						__interfaces: extraIfaces,
-						__samName: samName,
+						__cls: plan.samIface,
+						__interfaces: plan.extraIfaces,
+						__samName: plan.samName,
 						__samMethodMap: samMethodMap,
 						__jsCallable: jsCallable,
 						__lambdaSite: site
 					};
-					proxy[samName] = jsCallable;
-					if (captured.length === 0) {
+					proxy[plan.samName] = jsCallable;
+					if (capN === 0) {
 						site.cachedTarget = proxy;
 					}
 					return proxy;
@@ -14166,16 +14802,23 @@
 				}
 				if (cfgObj && typeof cfgObj === "object") {
 					const pkg = String(cfgObj.package || "").replace(/\./g, "/").replace(/\/+$/, "");
-					if (pkg) mixinPkgPrefixes.push(pkg + "/");
-					if (typeof cfgObj.plugin === "string" && cfgObj.plugin.trim()) {
+					const hasPlugin = typeof cfgObj.plugin === "string" && cfgObj.plugin.trim().length > 0;
+					if (hasPlugin) {
 						mixinCandidateNames.add(cfgObj.plugin.trim().replace(/\./g, "/"));
 					}
 					const listed = []
 						.concat(Array.isArray(cfgObj.mixins) ? cfgObj.mixins : [])
 						.concat(Array.isArray(cfgObj.client) ? cfgObj.client : []);
 					if (listed.length === 0) {
-						needFullMixinScan = true;
+						const serverOnly = !hasPlugin && Array.isArray(cfgObj.server) && cfgObj.server.length > 0;
+						if (!serverOnly) {
+							needFullMixinScan = true;
+							if (pkg) mixinPkgPrefixes.push(pkg + "/");
+						}
 					} else {
+						if (pkg && (hasPlugin || /(?:^|\/)mixins?(?:$|\/)/i.test(pkg))) {
+							mixinPkgPrefixes.push(pkg + "/");
+						}
 						for (let li = 0; li < listed.length; li++) {
 							const rel = String(listed[li] || "").replace(/\./g, "/");
 							if (rel) mixinCandidateNames.add(pkg ? (pkg + "/" + rel) : rel);
@@ -14194,6 +14837,12 @@
 		for (const [internalName, lazySlice] of allClassEntries.entries()) {
 			if (lazySlice.uncompSize < 10) continue;
 			let shouldParseNow = eagerAll || mixinCandidateNames.has(internalName);
+			if (!shouldParseNow && mixinCandidateNames.size > 0) {
+				const dollarIdx = internalName.indexOf("$");
+				if (dollarIdx > 0 && mixinCandidateNames.has(internalName.slice(0, dollarIdx))) {
+					shouldParseNow = true;
+				}
+			}
 			if (!shouldParseNow && mixinPkgPrefixes.length > 0) {
 				for (let p = 0; p < mixinPkgPrefixes.length; p++) {
 					if (internalName.startsWith(mixinPkgPrefixes[p])) {

@@ -426,6 +426,10 @@
 				if (found && typeof found.fn === "function") {
 					var ffn = found.fn;
 					if (ffn.__isCompiled) {
+						if (ffn.__direct && typeof rt._bindCompiledInstance === "function") {
+							var directBound = rt._bindCompiledInstance(ffn, target, arity);
+							if (directBound) { return directBound; }
+						}
 						if (arity === 0) {
 							var c0 = [target];
 							return function () { return ffn(rt, c0); };
@@ -1470,10 +1474,20 @@
 				ctx._unregClientStartedHook();
 				ctx._unregClientStartedHook = null;
 			}
-			// Strip listeners registered by this mod on tracked Fabric Event instances
+			// Strip listeners registered by this mod and remove custom Event instances owned by this mod
 			if (ctx._fabricEvents && ctx._fabricEvents.length > 0) {
-				for (var fei = 0; fei < ctx._fabricEvents.length; fei++) {
+				for (var fei = ctx._fabricEvents.length - 1; fei >= 0; fei--) {
 					var fev = ctx._fabricEvents[fei];
+					if (fev && fev._ownerModId === mid) {
+						if (fev._listeners) { fev._listeners.length = 0; }
+						if (fev._fastListeners) { fev._fastListeners.length = 0; }
+						if (fev._listenerModIds) { fev._listenerModIds.length = 0; }
+						fev._cachedInvoker = null;
+						fev._onRegister = null;
+						fev._invokerFactory = null;
+						ctx._fabricEvents.splice(fei, 1);
+						continue;
+					}
 					var fMods = fev && fev._listenerModIds;
 					if (!fMods || fMods.length === 0) { continue; }
 					var fChanged = false;
@@ -3399,6 +3413,14 @@
 			var s = unwrapArray(src), d = unwrapArray(dest);
 			var sp = toInt(srcPos), dp = toInt(destPos), len = toInt(length);
 			if (!s || !d || len <= 0) { return; }
+			if (ArrayBuffer.isView(s) && ArrayBuffer.isView(d) && s.constructor === d.constructor && sp >= 0 && dp >= 0 && sp + len <= s.length && dp + len <= d.length) {
+				if (s === d) {
+					d.copyWithin(dp, sp, sp + len);
+				} else {
+					d.set(s.subarray(sp, sp + len), dp);
+				}
+				return;
+			}
 			if (s === d && dp > sp && dp < sp + len) {
 				for (var i = len - 1; i >= 0; i--) { d[dp + i] = s[sp + i]; }
 			} else {
@@ -4342,10 +4364,22 @@
 			}
 			return pair;
 		}
+		function isOrderedMapObj(self) {
+			var c = self && self.__cls;
+			return c === "java/util/LinkedHashMap" || c === "java/util/TreeMap" || c === "java/util/EnumMap";
+		}
 		function mapDeleteEntry(self, key, entry) {
 			var es = mapEntries(self);
 			var pos = es.indexOf(entry);
-			if (pos >= 0) { es.splice(pos, 1); }
+			if (pos >= 0) {
+				if (isOrderedMapObj(self)) {
+					es.splice(pos, 1);
+				} else {
+					var last = es.length - 1;
+					if (pos !== last) { es[pos] = es[last]; }
+					es.pop();
+				}
+			}
 			if (self._idx) {
 				var isId = isIdentityMapObj(self);
 				if (isId || key === null || key === undefined || typeof key !== "object") {
@@ -4355,7 +4389,11 @@
 					var b = self._buckets.get(h);
 					if (b) {
 						var bi = b.indexOf(entry);
-						if (bi >= 0) { b.splice(bi, 1); }
+						if (bi >= 0) {
+							var bLast = b.length - 1;
+							if (bi !== bLast) { b[bi] = b[bLast]; }
+							b.pop();
+						}
 						if (b.length === 0) { self._buckets.delete(h); }
 					}
 				}
@@ -4948,11 +4986,19 @@
 			["asList", "asList([Ljava/lang/Object;)Ljava/util/List;"]);
 		addOverloads(arraysStatics, function (arr, newLen, newType) {
 			var src = unwrapArray(arr) || [], n = Math.max(0, toInt(newLen));
-			if (src instanceof Int8Array) { var b = new Int8Array(n); b.set(src.subarray(0, Math.min(src.length, n))); return makeByteArray(rt, b); }
-			if (src instanceof Uint16Array) { var c = new Uint16Array(n); c.set(src.subarray(0, Math.min(src.length, n))); return makeCharArray(rt, c); }
-			if (src instanceof Int32Array) { var ii = new Int32Array(n); ii.set(src.subarray(0, Math.min(src.length, n))); return makeTypedArray(rt, "[I", ii); }
-			if (src instanceof Float32Array) { var ff = new Float32Array(n); ff.set(src.subarray(0, Math.min(src.length, n))); return makeTypedArray(rt, "[F", ff); }
-			if (src instanceof Float64Array) { var dd = new Float64Array(n); dd.set(src.subarray(0, Math.min(src.length, n))); return makeTypedArray(rt, "[D", dd); }
+			if (ArrayBuffer.isView(src)) {
+				var ta = new src.constructor(n);
+				if (n > 0 && src.length > 0) { ta.set(src.subarray(0, Math.min(src.length, n))); }
+				if (arr && arr.__cls) { return makeTypedArray(rt, arr.__cls, ta); }
+				if (src instanceof Int8Array) { return makeByteArray(rt, ta); }
+				if (src instanceof Uint16Array) { return makeCharArray(rt, ta); }
+				if (src instanceof Int32Array) { return makeTypedArray(rt, "[I", ta); }
+				if (src instanceof Float32Array) { return makeTypedArray(rt, "[F", ta); }
+				if (src instanceof Float64Array) { return makeTypedArray(rt, "[D", ta); }
+				if (src instanceof Int16Array) { return makeTypedArray(rt, "[S", ta); }
+				if (src instanceof Uint8Array) { return makeTypedArray(rt, "[Z", ta); }
+				return makeTypedArray(rt, "[J", ta);
+			}
 			var out = new Array(n);
 			for (var i = 0; i < n; i++) { out[i] = i < src.length ? src[i] : null; }
 			var elemDesc = "Ljava/lang/Object;";
@@ -4963,21 +5009,40 @@
 				elemDesc = arr.__cls.slice(1);
 			}
 			return makeObjectArray(rt, elemDesc, out);
-		}, ["copyOf", "copyOf([Ljava/lang/Object;I)[Ljava/lang/Object;", "copyOf([BI)[B", "copyOf([CI)[C", "copyOf([II)[I", "copyOf([FI)[F", "copyOf([DI)[D", "copyOf([ZI)[Z", "copyOf([Ljava/lang/Object;ILjava/lang/Class;)[Ljava/lang/Object;"]);
+		}, ["copyOf", "copyOf([Ljava/lang/Object;I)[Ljava/lang/Object;", "copyOf([BI)[B", "copyOf([CI)[C", "copyOf([SI)[S", "copyOf([II)[I", "copyOf([JI)[J", "copyOf([FI)[F", "copyOf([DI)[D", "copyOf([ZI)[Z", "copyOf([Ljava/lang/Object;ILjava/lang/Class;)[Ljava/lang/Object;"]);
 		addOverloads(arraysStatics, function (arr, from, to) {
-			var src = unwrapArray(arr) || [], f = toInt(from), t = toInt(to), out = [];
-			for (var i = f; i < t; i++) { out.push(i < src.length ? src[i] : null); }
-			return makeObjectArray(rt, "Ljava/lang/Object;", out);
-		}, ["copyOfRange", "copyOfRange([Ljava/lang/Object;II)[Ljava/lang/Object;"]);
+			var src = unwrapArray(arr) || [], f = toInt(from), t = toInt(to), n = Math.max(0, t - f);
+			if (ArrayBuffer.isView(src)) {
+				var ta = new src.constructor(n);
+				if (n > 0 && f >= 0 && f < src.length) {
+					ta.set(src.subarray(f, Math.min(src.length, f + n)), 0);
+				}
+				if (arr && arr.__cls) { return makeTypedArray(rt, arr.__cls, ta); }
+				if (src instanceof Int8Array) { return makeByteArray(rt, ta); }
+				if (src instanceof Uint16Array) { return makeCharArray(rt, ta); }
+				if (src instanceof Int32Array) { return makeTypedArray(rt, "[I", ta); }
+				if (src instanceof Float32Array) { return makeTypedArray(rt, "[F", ta); }
+				if (src instanceof Float64Array) { return makeTypedArray(rt, "[D", ta); }
+				if (src instanceof Int16Array) { return makeTypedArray(rt, "[S", ta); }
+				if (src instanceof Uint8Array) { return makeTypedArray(rt, "[Z", ta); }
+				return makeTypedArray(rt, "[J", ta);
+			}
+			var out = new Array(n);
+			for (var i = 0; i < n; i++) { out[i] = (f + i) < src.length ? src[f + i] : null; }
+			var elemDesc = (arr && arr.__cls && arr.__cls.charAt(0) === "[") ? arr.__cls.slice(1) : "Ljava/lang/Object;";
+			return makeObjectArray(rt, elemDesc, out);
+		}, ["copyOfRange", "copyOfRange([Ljava/lang/Object;II)[Ljava/lang/Object;", "copyOfRange([BII)[B", "copyOfRange([CII)[C", "copyOfRange([SII)[S", "copyOfRange([III)[I", "copyOfRange([JII)[J", "copyOfRange([FII)[F", "copyOfRange([DII)[D", "copyOfRange([ZII)[Z"]);
 		addOverloads(arraysStatics, function (arr, a, b, c) {
 			var dst = unwrapArray(arr);
 			if (!dst) { return; }
 			var start = arguments.length >= 4 ? toInt(a) : 0;
 			var end = arguments.length >= 4 ? toInt(b) : dst.length;
 			var val = arguments.length >= 4 ? c : a;
-			for (var i = start; i < end && i < dst.length; i++) { dst[i] = val; }
+			if (start < 0) { start = 0; }
+			if (end > dst.length) { end = dst.length; }
+			if (start < end) { dst.fill(val, start, end); }
 		}, ["fill", "fill([Ljava/lang/Object;Ljava/lang/Object;)V", "fill([Ljava/lang/Object;IILjava/lang/Object;)V",
-			"fill([II)V", "fill([IIII)V", "fill([BB)V", "fill([CC)V", "fill([DD)V", "fill([FF)V", "fill([ZZ)V"]);
+			"fill([II)V", "fill([IIII)V", "fill([BB)V", "fill([BIIB)V", "fill([CC)V", "fill([CIIC)V", "fill([DD)V", "fill([DIID)V", "fill([FF)V", "fill([FIIF)V", "fill([ZZ)V", "fill([ZIIZ)V", "fill([JJ)V", "fill([JIIJ)V", "fill([SS)V", "fill([SIIS)V"]);
 		addOverloads(arraysStatics, function (arr, cmp) {
 			var dst = unwrapArray(arr);
 			if (!dst) { return; }
@@ -7897,7 +7962,8 @@
 				_listenerModIds: [],
 				_cachedInvoker: null,
 				_onRegister: onReg || null,
-				_invokerFactory: invokerFactory || null
+				_invokerFactory: invokerFactory || null,
+				_ownerModId: (rt && rt.currentModId) ? String(rt.currentModId) : ""
 			});
 			if (!ctx._fabricEvents) { ctx._fabricEvents = []; }
 			ctx._fabricEvents.push(ev);
