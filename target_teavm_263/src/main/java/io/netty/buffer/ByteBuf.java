@@ -34,7 +34,7 @@ public class ByteBuf implements io.netty.util.ReferenceCounted, Comparable<ByteB
 	private int refCnt = 1;
 
 	public ByteBuf() {
-		this(new byte[256], true, Integer.MAX_VALUE);
+		this(EMPTY, true, Integer.MAX_VALUE);
 	}
 
 	ByteBuf(final byte[] array) {
@@ -747,7 +747,7 @@ public class ByteBuf implements io.netty.util.ReferenceCounted, Comparable<ByteB
 		return in.read(this.internalNioBuffer(index, length), position);
 	}
 
-	private static int utf8Length(final CharSequence seq) {
+	static int utf8Length(final CharSequence seq) {
 		int len = seq.length();
 		int out = len;
 		for (int i = 0; i < len; i++) {

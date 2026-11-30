@@ -1575,6 +1575,7 @@
 			var methods = Object.create(null);
 			var staticMethods = spec.staticMethods ? Object.create(null) : null;
 			var boolBareNames = null;
+			var nonBoolBareNames = null;
 
 			function collect(src, dst) {
 				if (!src) { return; }
@@ -1582,10 +1583,18 @@
 				for (var i = 0; i < ks.length; i++) {
 					var k = ks[i];
 					var fn = src[k];
-					if (typeof fn === "function" && k.length > 2 && k.charCodeAt(k.length - 1) === 90 && k.charCodeAt(k.length - 2) === 41) {
-						if (!boolBareNames) { boolBareNames = Object.create(null); }
-						boolBareNames[k.slice(0, k.indexOf("("))] = true;
-						dst[k] = wrapJvmBoolFn(fn);
+					var pIdx = typeof fn === "function" ? k.indexOf("(") : -1;
+					if (pIdx > 0) {
+						var bName = k.slice(0, pIdx);
+						if (k.length > 2 && k.charCodeAt(k.length - 1) === 90 && k.charCodeAt(k.length - 2) === 41) {
+							if (!boolBareNames) { boolBareNames = Object.create(null); }
+							boolBareNames[bName] = true;
+							dst[k] = wrapJvmBoolFn(fn);
+						} else {
+							if (!nonBoolBareNames) { nonBoolBareNames = Object.create(null); }
+							nonBoolBareNames[bName] = true;
+							dst[k] = fn;
+						}
 					} else {
 						dst[k] = fn;
 					}
@@ -1597,11 +1606,12 @@
 			}
 
 			// Also coerce bare-name boolean methods to 1/0 for JVM IFEQ/IFNE compatibility
+			// (only when all descriptor overloads of that bare name return boolean)
 			if (boolBareNames) {
 				var mKeys = Object.keys(methods);
 				for (var bi = 0; bi < mKeys.length; bi++) {
 					var mk = mKeys[bi];
-					if (mk.indexOf("(") < 0 && boolBareNames[mk] && typeof methods[mk] === "function") {
+					if (mk.indexOf("(") < 0 && boolBareNames[mk] && !(nonBoolBareNames && nonBoolBareNames[mk]) && typeof methods[mk] === "function") {
 						methods[mk] = wrapJvmBoolFn(methods[mk]);
 					}
 				}
@@ -1610,7 +1620,7 @@
 				var sKeys = Object.keys(staticMethods);
 				for (var si = 0; si < sKeys.length; si++) {
 					var sk = sKeys[si];
-					if (boolBareNames && sk.indexOf("(") < 0 && boolBareNames[sk] && typeof staticMethods[sk] === "function") {
+					if (boolBareNames && sk.indexOf("(") < 0 && boolBareNames[sk] && !(nonBoolBareNames && nonBoolBareNames[sk]) && typeof staticMethods[sk] === "function") {
 						staticMethods[sk] = wrapJvmBoolFn(staticMethods[sk]);
 					}
 					if (!(sk in methods)) { methods[sk] = staticMethods[sk]; }
@@ -2263,30 +2273,95 @@
 			}
 			return strMethods["replace(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;"].call(this, a, b);
 		};
+		var strRxGlobalCache = new Map();
+		var strRxPlainCache = new Map();
+		var strRxMatchCache = new Map();
+		var STR_RX_CACHE_MAX = 256;
+		function getCachedStrRx(cache, pat, flags) {
+			var re = cache.get(pat);
+			if (re !== undefined) {
+				if (flags === "g") { re.lastIndex = 0; }
+				return re;
+			}
+			re = new RegExp(pat, flags);
+			if (cache.size >= STR_RX_CACHE_MAX) {
+				cache.delete(cache.keys().next().value);
+			}
+			cache.set(pat, re);
+			return re;
+		}
+		function getCachedMatchRx(pat) {
+			var re = strRxMatchCache.get(pat);
+			if (re !== undefined) { return re; }
+			re = new RegExp("^(?:" + pat + ")$");
+			if (strRxMatchCache.size >= STR_RX_CACHE_MAX) {
+				strRxMatchCache.delete(strRxMatchCache.keys().next().value);
+			}
+			strRxMatchCache.set(pat, re);
+			return re;
+		}
+		function extractLiteralSplitChar(pat) {
+			var len = pat.length;
+			if (len === 1) {
+				if (".$|()[{^?*+\\".indexOf(pat) < 0) { return pat; }
+			} else if (len === 2 && pat.charCodeAt(0) === 92) {
+				var ch = pat.charAt(1);
+				if (".$|()[{^?*+\\".indexOf(ch) >= 0) { return ch; }
+			}
+			return null;
+		}
 		addOverloads(strMethods, function (regex, repl) {
-			return toJsStr(this).replace(new RegExp(toJsStr(regex), "g"), toJsStr(repl));
+			var re = getCachedStrRx(strRxGlobalCache, toJsStr(regex), "g");
+			return toJsStr(this).replace(re, toJsStr(repl));
 		}, ["replaceAll", "replaceAll(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"]);
 		addOverloads(strMethods, function (regex, repl) {
-			return toJsStr(this).replace(new RegExp(toJsStr(regex)), toJsStr(repl));
+			var re = getCachedStrRx(strRxPlainCache, toJsStr(regex), "");
+			return toJsStr(this).replace(re, toJsStr(repl));
 		}, ["replaceFirst", "replaceFirst(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"]);
 		addOverloads(strMethods, function (regex, limit) {
 			var s = toJsStr(this);
 			var pat = toJsStr(regex);
 			var lim = arguments.length >= 2 && limit !== undefined ? toInt(limit) : 0;
 			var parts;
-			if (lim > 0) {
-				var re = new RegExp(pat, "g");
-				parts = [];
-				var lastIdx = 0;
-				var m;
-				while (parts.length < lim - 1 && (m = re.exec(s)) !== null) {
-					parts.push(s.slice(lastIdx, m.index));
-					lastIdx = m.index + m[0].length;
-					if (m[0].length === 0) { re.lastIndex++; }
+			var litCh = extractLiteralSplitChar(pat);
+			if (litCh !== null) {
+				if (lim > 0) {
+					if (lim === 1) {
+						parts = [s];
+					} else {
+						parts = [];
+						var lIdx = 0;
+						var fIdx;
+						while (parts.length < lim - 1 && (fIdx = s.indexOf(litCh, lIdx)) !== -1) {
+							parts.push(s.slice(lIdx, fIdx));
+							lIdx = fIdx + 1;
+						}
+						parts.push(s.slice(lIdx));
+					}
+				} else {
+					parts = s.split(litCh);
+					if (lim === 0) {
+						while (parts.length > 0 && parts[parts.length - 1] === "") { parts.pop(); }
+					}
 				}
-				parts.push(s.slice(lastIdx));
+			} else if (lim > 0) {
+				if (lim === 1) {
+					parts = [s];
+				} else {
+					var re = getCachedStrRx(strRxGlobalCache, pat, "g");
+					parts = [];
+					var lastIdx = 0;
+					var m;
+					while (parts.length < lim - 1 && (m = re.exec(s)) !== null) {
+						parts.push(s.slice(lastIdx, m.index));
+						lastIdx = m.index + m[0].length;
+						if (m[0].length === 0) { re.lastIndex++; }
+					}
+					re.lastIndex = 0;
+					parts.push(s.slice(lastIdx));
+				}
 			} else {
-				parts = s.split(new RegExp(pat));
+				parts = s.split(getCachedStrRx(strRxPlainCache, pat, ""));
 				if (lim === 0) {
 					while (parts.length > 0 && parts[parts.length - 1] === "") { parts.pop(); }
 				}
@@ -2309,7 +2384,7 @@
 			return makeByteArray(rt, i8);
 		}, ["getBytes", "getBytes()[B", "getBytes(Ljava/nio/charset/Charset;)[B", "getBytes(Ljava/lang/String;)[B"]);
 		addOverloads(strMethods, function (regex) {
-			return new RegExp("^(?:" + toJsStr(regex) + ")$").test(toJsStr(this));
+			return getCachedMatchRx(toJsStr(regex)).test(toJsStr(this));
 		}, ["matches", "matches(Ljava/lang/String;)Z"]);
 		addOverloads(strMethods, function () { return toJsStr(this); }, ["intern", "intern()Ljava/lang/String;", "toString", "toString()Ljava/lang/String;"]);
 		addOverloads(strMethods, function () { return javaStringHash(toJsStr(this)); }, ["hashCode", "hashCode()I"]);
@@ -2588,18 +2663,39 @@
 			m["<init>(Ljava/lang/String;)V"] = function (s) { this._numValue = coerceFn(parseFn(toJsStr(s))); this.value = this._numValue; };
 			m["compareTo(L" + clsName + ";)I"] = m.compareTo;
 			if (methodsExtra) { Object.assign(m, methodsExtra); }
+			var boxCache = (primDesc === "B" || primDesc === "S" || primDesc === "I" || primDesc === "J") ? new Array(256) : null;
+			function boxVal(cv) {
+				if (boxCache) {
+					if (primDesc === "J") {
+						if (typeof cv === "bigint") {
+							if (cv >= -128n && cv <= 127n) {
+								var bi = Number(cv) + 128;
+								var bc = boxCache[bi];
+								if (bc && typeof bc._numValue === "bigint") { return bc; }
+								return (boxCache[bi] = ctx.makeObj(clsName, { _numValue: cv, value: cv }));
+							}
+						} else if (typeof cv === "number" && cv >= -128 && cv <= 127 && (cv | 0) === cv) {
+							var ni = (cv | 0) + 128;
+							var nc = boxCache[ni];
+							if (nc && typeof nc._numValue === "number") { return nc; }
+							return (boxCache[ni] = ctx.makeObj(clsName, { _numValue: cv, value: cv }));
+						}
+					} else if (cv >= -128 && cv <= 127) {
+						var idx = (cv | 0) + 128;
+						return boxCache[idx] || (boxCache[idx] = ctx.makeObj(clsName, { _numValue: cv, value: cv }));
+					}
+				}
+				return ctx.makeObj(clsName, { _numValue: cv, value: cv });
+			}
 			var sm = {};
 			sm["valueOf(" + primDesc + ")L" + clsName + ";"] = function (v) {
-				var cv = coerceFn(v);
-				return ctx.makeObj(clsName, { _numValue: cv, value: cv });
+				return boxVal(coerceFn(v));
 			};
 			sm["valueOf(Ljava/lang/String;)L" + clsName + ";"] = function (s) {
-				var cv = coerceFn(parseFn(toJsStr(s)));
-				return ctx.makeObj(clsName, { _numValue: cv, value: cv });
+				return boxVal(coerceFn(parseFn(toJsStr(s))));
 			};
 			sm["valueOf"] = function (v) {
-				var cv = coerceFn(isJavaString(v) ? parseFn(toJsStr(v)) : v);
-				return ctx.makeObj(clsName, { _numValue: cv, value: cv });
+				return boxVal(coerceFn(isJavaString(v) ? parseFn(toJsStr(v)) : v));
 			};
 			sm["toString(" + primDesc + ")Ljava/lang/String;"] = function (v) {
 				var cv = coerceFn(v);
@@ -2618,10 +2714,11 @@
 				methods: m,
 				staticMethods: sm
 			});
+			return boxVal;
 		}
 
 		// Integer
-		makeNumWrapper("java/lang/Integer", "I", function (s, r) { return parseInt(s, r || 10) | 0; }, toInt, {
+		var boxIntCached = makeNumWrapper("java/lang/Integer", "I", function (s, r) { return parseInt(s, r || 10) | 0; }, toInt, {
 			fields: { MAX_VALUE: 2147483647, MIN_VALUE: -2147483648, SIZE: 32, BYTES: 4, TYPE: ctx.getClassObj("I") },
 			methods: {
 				parseInt: function (s, r) { return parseInt(toJsStr(s), r ? toInt(r) : 10) | 0; },
@@ -2629,7 +2726,7 @@
 				"parseInt(Ljava/lang/String;I)I": function (s, r) { return parseInt(toJsStr(s), toInt(r)) | 0; },
 				"parseUnsignedInt(Ljava/lang/String;)I": function (s) { return parseInt(toJsStr(s), 10) | 0; },
 				"parseUnsignedInt(Ljava/lang/String;I)I": function (s, r) { return parseInt(toJsStr(s), toInt(r)) | 0; },
-				"valueOf(Ljava/lang/String;I)Ljava/lang/Integer;": function (s, r) { var cv = parseInt(toJsStr(s), toInt(r)) | 0; return ctx.makeObj("java/lang/Integer", { _numValue: cv, value: cv }); },
+				"valueOf(Ljava/lang/String;I)Ljava/lang/Integer;": function (s, r) { return boxIntCached(parseInt(toJsStr(s), toInt(r)) | 0); },
 				"toString(II)Ljava/lang/String;": function (n, r) { return toInt(n).toString(toInt(r)); },
 				toHexString: function (n) { return (toInt(n) >>> 0).toString(16); },
 				"toHexString(I)Ljava/lang/String;": function (n) { return (toInt(n) >>> 0).toString(16); },
@@ -2665,6 +2762,7 @@
 				"min(II)I": function (a, b) { return Math.min(toInt(a), toInt(b)) | 0; }
 			}
 		});
+		ctx._boxInt = boxIntCached;
 
 		// Long
 		var longFields = { SIZE: 64, BYTES: 8, TYPE: ctx.getClassObj("J") };
@@ -2942,9 +3040,17 @@
 			hashCode: function () { return charValOf(this); },
 			"hashCode()I": function () { return charValOf(this); }
 		};
+		var charBoxCache = new Array(128);
+		function boxCharCached(c) {
+			var v = toCharCode(c);
+			if (v >= 0 && v <= 127) {
+				return charBoxCache[v] || (charBoxCache[v] = ctx.makeObj("java/lang/Character", { _charValue: v, value: v }));
+			}
+			return ctx.makeObj("java/lang/Character", { _charValue: v, value: v });
+		}
 		var charStatics = {
-			valueOf: function (c) { var v = toCharCode(c); return ctx.makeObj("java/lang/Character", { _charValue: v, value: v }); },
-			"valueOf(C)Ljava/lang/Character;": function (c) { var v = toCharCode(c); return ctx.makeObj("java/lang/Character", { _charValue: v, value: v }); },
+			valueOf: boxCharCached,
+			"valueOf(C)Ljava/lang/Character;": boxCharCached,
 			"toString(C)Ljava/lang/String;": function (c) { return String.fromCharCode(toCharCode(c)); },
 			"toString(I)Ljava/lang/String;": function (cp) { return String.fromCodePoint(toInt(cp) & 0x1fffff); },
 			isDigit: function (c) { var v = toCharCode(c); return v >= 48 && v <= 57; },
@@ -4155,29 +4261,44 @@
 			return changed;
 		}, ["retainAll", "retainAll(Ljava/util/Collection;)Z"]);
 		addOverloads(listMethods, function (pred) {
-			var a = arrOf(this), changed = false;
-			for (var i = a.length - 1; i >= 0; i--) {
-				if (toBool(invokeJavaCallback(rt, pred, "test", "(Ljava/lang/Object;)Z", [a[i]]))) {
-					a.splice(i, 1); changed = true;
+			var a = arrOf(this), n = a.length;
+			if (n === 0) { return false; }
+			var fn = compileFastCallbackInvoker(rt, pred, "test", "(Ljava/lang/Object;)Z", 1);
+			var w = 0;
+			for (var i = 0; i < n; i++) {
+				var el = a[i];
+				if (!toBool(fn(el))) {
+					if (w !== i) { a[w] = el; }
+					w++;
 				}
 			}
-			return changed;
+			if (w === n) { return false; }
+			a.length = w;
+			return true;
 		}, ["removeIf", "removeIf(Ljava/util/function/Predicate;)Z"]);
 		addOverloads(listMethods, function () { arrOf(this).length = 0; }, ["clear", "clear()V"]);
 		addOverloads(listMethods, function () { return ctx.makeObj("java/util/Iterator", { _arr: arrOf(this), _idx: 0 }); },
 			["iterator", "iterator()Ljava/util/Iterator;", "listIterator", "listIterator()Ljava/util/ListIterator;"]);
 		addOverloads(listMethods, function (consumer) {
-			var a = arrOf(this).slice();
-			for (var i = 0; i < a.length; i++) { invokeJavaCallback(rt, consumer, "accept", "(Ljava/lang/Object;)V", [a[i]]); }
+			var a = arrOf(this).slice(), n = a.length;
+			if (n === 0) { return; }
+			var fn = compileFastCallbackInvoker(rt, consumer, "accept", "(Ljava/lang/Object;)V", 1);
+			for (var i = 0; i < n; i++) { fn(a[i]); }
 		}, ["forEach", "forEach(Ljava/util/function/Consumer;)V"]);
 		addOverloads(listMethods, function (cmp) {
 			var a = arrOf(this);
+			if (a.length <= 1) { return; }
 			if (!cmp) { a.sort(function (x, y) { return javaCompare(rt, x, y); }); }
-			else { a.sort(function (x, y) { return toInt(invokeJavaCallback(rt, cmp, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I", [x, y])); }); }
+			else {
+				var fn = compileFastCallbackInvoker(rt, cmp, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I", 2);
+				a.sort(function (x, y) { return toInt(fn(x, y)); });
+			}
 		}, ["sort", "sort(Ljava/util/Comparator;)V"]);
 		addOverloads(listMethods, function (op) {
-			var a = arrOf(this);
-			for (var i = 0; i < a.length; i++) { a[i] = invokeJavaCallback(rt, op, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", [a[i]]); }
+			var a = arrOf(this), n = a.length;
+			if (n === 0) { return; }
+			var fn = compileFastCallbackInvoker(rt, op, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", 1);
+			for (var i = 0; i < n; i++) { a[i] = fn(a[i]); }
 		}, ["replaceAll", "replaceAll(Ljava/util/function/UnaryOperator;)V"]);
 		addOverloads(listMethods, function (from, to) { return makeListObj(arrOf(this).slice(toInt(from), toInt(to))); }, ["subList", "subList(II)Ljava/util/List;"]);
 		addOverloads(listMethods, function (target) {
@@ -4308,6 +4429,7 @@
 			var buckets = isId ? null : new Map();
 			for (var i = 0; i < es.length; i++) {
 				var e = es[i];
+				if (Array.isArray(e)) { e[2] = i; }
 				var k = entryKey(e);
 				if (isId || k === null || k === undefined || typeof k !== "object") {
 					idx.set(k, e);
@@ -4348,7 +4470,7 @@
 		}
 		function mapInsertEntry(self, k, v) {
 			var es = mapEntries(self);
-			var pair = [k, v];
+			var pair = [k, v, es.length];
 			es.push(pair);
 			if (self._idx && self._idxCount === es.length - 1) {
 				var isId = isIdentityMapObj(self);
@@ -4370,13 +4492,18 @@
 		}
 		function mapDeleteEntry(self, key, entry) {
 			var es = mapEntries(self);
-			var pos = es.indexOf(entry);
+			var pos = (Array.isArray(entry) && entry.length >= 3 && es[entry[2]] === entry)
+				? entry[2] : es.indexOf(entry);
 			if (pos >= 0) {
 				if (isOrderedMapObj(self)) {
 					es.splice(pos, 1);
 				} else {
 					var last = es.length - 1;
-					if (pos !== last) { es[pos] = es[last]; }
+					if (pos !== last) {
+						var moved = es[last];
+						es[pos] = moved;
+						if (Array.isArray(moved)) { moved[2] = pos; }
+					}
 					es.pop();
 				}
 			}
@@ -4504,9 +4631,11 @@
 			return mapMethods["replace(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"].call(this, k, v1);
 		};
 		addOverloads(mapMethods, function (biFn) {
-			var es = mapEntries(this);
-			for (var i = 0; i < es.length; i++) {
-				setEntryVal(es[i], invokeJavaCallback(rt, biFn, "apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", [entryKey(es[i]), entryVal(es[i])]));
+			var es = mapEntries(this), n = es.length;
+			if (n === 0) { return; }
+			var fn = compileFastCallbackInvoker(rt, biFn, "apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", 2);
+			for (var i = 0; i < n; i++) {
+				setEntryVal(es[i], fn(entryKey(es[i]), entryVal(es[i])));
 			}
 		}, ["replaceAll", "replaceAll(Ljava/util/function/BiFunction;)V"]);
 		addOverloads(mapMethods, function () { mapEntries(this).length = 0; mapResetIdx(this); }, ["clear", "clear()V"]);
@@ -4526,9 +4655,11 @@
 			return ctx.makeObj("java/util/LinkedHashSet", { _arr: out, _items: out });
 		}, ["entrySet", "entrySet()Ljava/util/Set;"]);
 		addOverloads(mapMethods, function (biConsumer) {
-			var es = mapEntries(this).slice();
-			for (var i = 0; i < es.length; i++) {
-				invokeJavaCallback(rt, biConsumer, "accept", "(Ljava/lang/Object;Ljava/lang/Object;)V", [entryKey(es[i]), entryVal(es[i])]);
+			var es = mapEntries(this).slice(), n = es.length;
+			if (n === 0) { return; }
+			var fn = compileFastCallbackInvoker(rt, biConsumer, "accept", "(Ljava/lang/Object;Ljava/lang/Object;)V", 2);
+			for (var i = 0; i < n; i++) {
+				fn(entryKey(es[i]), entryVal(es[i]));
 			}
 		}, ["forEach", "forEach(Ljava/util/function/BiConsumer;)V"]);
 		addOverloads(mapMethods, function (k, fn) {
@@ -4701,16 +4832,16 @@
 		function setEnsureIdx(self) {
 			var a = arrOf(self);
 			if (self._setIdx && self._setIdxCount === a.length) { return self._setIdx; }
-			var idx = new Set();
+			var idx = new Map();
 			var buckets = new Map();
 			for (var i = 0; i < a.length; i++) {
 				var el = a[i];
-				if (el === null || el === undefined || typeof el !== "object") { idx.add(el); }
+				if (el === null || el === undefined || typeof el !== "object") { idx.set(el, i); }
 				else {
 					var h = javaHashCode(rt, el);
 					var b = buckets.get(h);
-					if (!b) { buckets.set(h, [el]); }
-					else { b.push(el); }
+					if (!b) { buckets.set(h, [[el, i]]); }
+					else { b.push([el, i]); }
 				}
 			}
 			self._setIdx = idx;
@@ -4729,7 +4860,7 @@
 			if (e === null || e === undefined || typeof e !== "object") { return idx.has(e); }
 			var b = self._setBuckets.get(javaHashCode(rt, e));
 			if (!b) { return false; }
-			for (var j = 0; j < b.length; j++) { if (javaEquals(rt, b[j], e)) { return true; } }
+			for (var j = 0; j < b.length; j++) { if (javaEquals(rt, b[j][0], e)) { return true; } }
 			return false;
 		}
 		function setResetIdx(self) { self._setIdx = null; self._setBuckets = null; self._setIdxCount = -1; }
@@ -4751,14 +4882,15 @@
 		setMethods["add(Ljava/lang/Object;)Z"] = function (e) {
 			if (setHasEl(this, e)) { return false; }
 			var a = arrOf(this);
+			var pos = a.length;
 			a.push(e);
-			if (this._setIdx && this._setIdxCount === a.length - 1) {
-				if (e === null || e === undefined || typeof e !== "object") { this._setIdx.add(e); }
+			if (this._setIdx && this._setIdxCount === pos) {
+				if (e === null || e === undefined || typeof e !== "object") { this._setIdx.set(e, pos); }
 				else {
 					var h = javaHashCode(rt, e);
 					var b = this._setBuckets.get(h);
-					if (!b) { this._setBuckets.set(h, [e]); }
-					else { b.push(e); }
+					if (!b) { this._setBuckets.set(h, [[e, pos]]); }
+					else { b.push([e, pos]); }
 				}
 				this._setIdxCount = a.length;
 			}
@@ -4766,43 +4898,104 @@
 		};
 		setMethods["add"] = setMethods["add(Ljava/lang/Object;)Z"];
 		setMethods["remove(Ljava/lang/Object;)Z"] = function (e) {
-			if (!setHasEl(this, e)) { return false; }
 			var a = arrOf(this);
 			var prevLen = a.length;
-			for (var i = 0; i < prevLen; i++) {
-				if (javaEquals(rt, a[i], e)) {
-					if (this.__cls === "java/util/HashSet") {
-						a[i] = a[prevLen - 1];
-						a.pop();
+			if (prevLen === 0) { return false; }
+			var pos = -1;
+			var isPrim = (e === null || e === undefined || typeof e !== "object");
+			var h = 0, b = null, bIdx = -1;
+			if (prevLen <= 6 && !this._setIdx) {
+				for (var si = 0; si < prevLen; si++) {
+					if (javaEquals(rt, a[si], e)) { pos = si; break; }
+				}
+				if (pos < 0) { return false; }
+			} else {
+				var idx = setEnsureIdx(this);
+				if (isPrim) {
+					var p = idx.get(e);
+					if (p === undefined) { return false; }
+					if (p < prevLen && (a[p] === e || (e !== e && a[p] !== a[p]))) {
+						pos = p;
 					} else {
-						a.splice(i, 1);
+						for (var pi = 0; pi < prevLen; pi++) {
+							if (a[pi] === e || (e !== e && a[pi] !== a[pi])) { pos = pi; break; }
+						}
 					}
-					if (this._setIdx && this._setIdxCount === prevLen) {
-						if (e === null || e === undefined || typeof e !== "object") {
-							this._setIdx.delete(e);
-						} else if (this._setBuckets) {
-							var h = javaHashCode(rt, e);
-							var b = this._setBuckets.get(h);
-							if (b) {
-								for (var j = 0; j < b.length; j++) {
-									if (javaEquals(rt, b[j], e)) {
-										if (b.length === 1) { this._setBuckets.delete(h); }
-										else { b[j] = b[b.length - 1]; b.pop(); }
-										break;
-									}
+				} else {
+					h = javaHashCode(rt, e);
+					b = this._setBuckets.get(h);
+					if (!b) { return false; }
+					for (var bi = 0; bi < b.length; bi++) {
+						if (javaEquals(rt, b[bi][0], e)) {
+							bIdx = bi;
+							var bp = b[bi][1];
+							if (bp < prevLen && javaEquals(rt, a[bp], e)) {
+								pos = bp;
+							} else {
+								for (var oi = 0; oi < prevLen; oi++) {
+									if (javaEquals(rt, a[oi], e)) { pos = oi; break; }
 								}
 							}
+							break;
 						}
-						this._setIdxCount = a.length;
-					} else {
-						setResetIdx(this);
 					}
-					return true;
+					if (bIdx < 0) { return false; }
 				}
+				if (pos < 0) { return false; }
 			}
-			return false;
+			var isUnordered = (this.__cls === "java/util/HashSet");
+			var moved;
+			var last = prevLen - 1;
+			if (isUnordered) {
+				if (pos !== last) {
+					moved = a[last];
+					a[pos] = moved;
+				}
+				a.pop();
+			} else {
+				a.splice(pos, 1);
+			}
+			if (this._setIdx && this._setIdxCount === prevLen) {
+				if (isPrim) {
+					this._setIdx.delete(e);
+				} else if (b && bIdx >= 0) {
+					if (b.length === 1) { this._setBuckets.delete(h); }
+					else { b[bIdx] = b[b.length - 1]; b.pop(); }
+				}
+				if (isUnordered && pos !== last) {
+					if (moved === null || moved === undefined || typeof moved !== "object") {
+						this._setIdx.set(moved, pos);
+					} else if (this._setBuckets) {
+						var mb = this._setBuckets.get(javaHashCode(rt, moved));
+						if (mb) {
+							for (var mi = 0; mi < mb.length; mi++) {
+								if (mb[mi][0] === moved) { mb[mi][1] = pos; break; }
+							}
+						}
+					}
+				}
+				this._setIdxCount = a.length;
+			} else {
+				setResetIdx(this);
+			}
+			return true;
 		};
 		setMethods["remove"] = setMethods["remove(Ljava/lang/Object;)Z"];
+		addOverloads(setMethods, function (pred) {
+			var changed = listMethods["removeIf(Ljava/util/function/Predicate;)Z"].call(this, pred);
+			if (changed) { setResetIdx(this); }
+			return changed;
+		}, ["removeIf", "removeIf(Ljava/util/function/Predicate;)Z"]);
+		addOverloads(setMethods, function (c) {
+			var changed = listMethods["removeAll(Ljava/util/Collection;)Z"].call(this, c);
+			if (changed) { setResetIdx(this); }
+			return changed;
+		}, ["removeAll", "removeAll(Ljava/util/Collection;)Z"]);
+		addOverloads(setMethods, function (c) {
+			var changed = listMethods["retainAll(Ljava/util/Collection;)Z"].call(this, c);
+			if (changed) { setResetIdx(this); }
+			return changed;
+		}, ["retainAll", "retainAll(Ljava/util/Collection;)Z"]);
 		setMethods["clear()V"] = function () { arrOf(this).length = 0; setResetIdx(this); };
 		setMethods["clear"] = setMethods["clear()V"];
 		setMethods["addAll(Ljava/util/Collection;)Z"] = function (c) {
@@ -5434,52 +5627,95 @@
 		var streamMethods = {};
 		function sArr(self) { return Array.isArray(self._arr) ? self._arr : []; }
 		addOverloads(streamMethods, function (pred) {
-			var a = sArr(this), out = [];
-			for (var i = 0; i < a.length; i++) {
-				if (toBool(invokeJavaCallback(rt, pred, "test", "(Ljava/lang/Object;)Z", [a[i]]))) { out.push(a[i]); }
+			var a = sArr(this), n = a.length, out = [];
+			if (n > 0) {
+				var fn = compileFastCallbackInvoker(rt, pred, "test", "(Ljava/lang/Object;)Z", 1);
+				for (var i = 0; i < n; i++) {
+					if (toBool(fn(a[i]))) { out.push(a[i]); }
+				}
 			}
 			return ctx.makeObj("java/util/stream/Stream", { _arr: out });
 		}, ["filter", "filter(Ljava/util/function/Predicate;)Ljava/util/stream/Stream;"]);
 		addOverloads(streamMethods, function (fn) {
-			var a = sArr(this), out = [];
-			for (var i = 0; i < a.length; i++) {
-				out.push(invokeJavaCallback(rt, fn, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", [a[i]]));
+			var a = sArr(this), n = a.length, out = new Array(n);
+			if (n > 0) {
+				var call = compileFastCallbackInvoker(rt, fn, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", 1);
+				for (var i = 0; i < n; i++) { out[i] = call(a[i]); }
 			}
 			return ctx.makeObj("java/util/stream/Stream", { _arr: out });
 		}, ["map", "map(Ljava/util/function/Function;)Ljava/util/stream/Stream;"]);
 		addOverloads(streamMethods, function (fn) {
-			var a = sArr(this), out = [];
-			for (var i = 0; i < a.length; i++) {
-				var sub = invokeJavaCallback(rt, fn, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", [a[i]]);
-				if (sub && Array.isArray(sub._arr)) { for (var j = 0; j < sub._arr.length; j++) { out.push(sub._arr[j]); } }
+			var a = sArr(this), n = a.length, out = [];
+			if (n > 0) {
+				var call = compileFastCallbackInvoker(rt, fn, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", 1);
+				for (var i = 0; i < n; i++) {
+					var sub = call(a[i]);
+					if (sub && Array.isArray(sub._arr)) { for (var j = 0; j < sub._arr.length; j++) { out.push(sub._arr[j]); } }
+				}
 			}
 			return ctx.makeObj("java/util/stream/Stream", { _arr: out });
 		}, ["flatMap", "flatMap(Ljava/util/function/Function;)Ljava/util/stream/Stream;"]);
 		addOverloads(streamMethods, function () {
-			var a = sArr(this), out = [];
-			for (var i = 0; i < a.length; i++) {
-				var dup = false;
-				for (var j = 0; j < out.length; j++) { if (javaEquals(rt, out[j], a[i])) { dup = true; break; } }
-				if (!dup) { out.push(a[i]); }
+			var a = sArr(this), n = a.length;
+			if (n <= 1) { return ctx.makeObj("java/util/stream/Stream", { _arr: a.slice() }); }
+			var out = [];
+			if (n <= 8) {
+				for (var i = 0; i < n; i++) {
+					var dup = false;
+					for (var j = 0; j < out.length; j++) { if (javaEquals(rt, out[j], a[i])) { dup = true; break; } }
+					if (!dup) { out.push(a[i]); }
+				}
+			} else {
+				var seenPrim = new Set();
+				var seenObj = new Map();
+				for (var k = 0; k < n; k++) {
+					var el = a[k];
+					if (el === null || el === undefined || typeof el !== "object") {
+						if (!seenPrim.has(el)) { seenPrim.add(el); out.push(el); }
+					} else {
+						var h = javaHashCode(rt, el);
+						var b = seenObj.get(h);
+						if (!b) { seenObj.set(h, [el]); out.push(el); }
+						else {
+							var found = false;
+							for (var bi = 0; bi < b.length; bi++) {
+								if (javaEquals(rt, b[bi], el)) { found = true; break; }
+							}
+							if (!found) { b.push(el); out.push(el); }
+						}
+					}
+				}
 			}
 			return ctx.makeObj("java/util/stream/Stream", { _arr: out });
 		}, ["distinct", "distinct()Ljava/util/stream/Stream;"]);
 		addOverloads(streamMethods, function (cmp) {
 			var out = sArr(this).slice();
-			if (cmp) { out.sort(function (x, y) { return toInt(invokeJavaCallback(rt, cmp, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I", [x, y])); }); }
-			else { out.sort(function (x, y) { return javaCompare(rt, x, y); }); }
+			if (out.length > 1) {
+				if (cmp) {
+					var fn = compileFastCallbackInvoker(rt, cmp, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I", 2);
+					out.sort(function (x, y) { return toInt(fn(x, y)); });
+				} else {
+					out.sort(function (x, y) { return javaCompare(rt, x, y); });
+				}
+			}
 			return ctx.makeObj("java/util/stream/Stream", { _arr: out });
 		}, ["sorted", "sorted()Ljava/util/stream/Stream;", "sorted(Ljava/util/Comparator;)Ljava/util/stream/Stream;"]);
 		addOverloads(streamMethods, function (n) { return ctx.makeObj("java/util/stream/Stream", { _arr: sArr(this).slice(0, Math.max(0, toNum(n))) }); }, ["limit", "limit(J)Ljava/util/stream/Stream;"]);
 		addOverloads(streamMethods, function (n) { return ctx.makeObj("java/util/stream/Stream", { _arr: sArr(this).slice(Math.max(0, toNum(n))) }); }, ["skip", "skip(J)Ljava/util/stream/Stream;"]);
 		addOverloads(streamMethods, function (cons) {
-			var a = sArr(this);
-			for (var i = 0; i < a.length; i++) { invokeJavaCallback(rt, cons, "accept", "(Ljava/lang/Object;)V", [a[i]]); }
+			var a = sArr(this), n = a.length;
+			if (n > 0) {
+				var fn = compileFastCallbackInvoker(rt, cons, "accept", "(Ljava/lang/Object;)V", 1);
+				for (var i = 0; i < n; i++) { fn(a[i]); }
+			}
 			return this;
 		}, ["peek", "peek(Ljava/util/function/Consumer;)Ljava/util/stream/Stream;"]);
 		addOverloads(streamMethods, function (cons) {
-			var a = sArr(this);
-			for (var i = 0; i < a.length; i++) { invokeJavaCallback(rt, cons, "accept", "(Ljava/lang/Object;)V", [a[i]]); }
+			var a = sArr(this), n = a.length;
+			if (n > 0) {
+				var fn = compileFastCallbackInvoker(rt, cons, "accept", "(Ljava/lang/Object;)V", 1);
+				for (var i = 0; i < n; i++) { fn(a[i]); }
+			}
 		}, ["forEach", "forEach(Ljava/util/function/Consumer;)V", "forEachOrdered", "forEachOrdered(Ljava/util/function/Consumer;)V"]);
 		addOverloads(streamMethods, function () { return makeListObj(sArr(this).slice()); }, ["toList", "toList()Ljava/util/List;"]);
 		addOverloads(streamMethods, function (generator) {
@@ -5500,18 +5736,24 @@
 			return makeListObj(a.slice());
 		}, ["collect", "collect(Ljava/util/stream/Collector;)Ljava/lang/Object;"]);
 		addOverloads(streamMethods, function (pred) {
-			var a = sArr(this);
-			for (var i = 0; i < a.length; i++) { if (toBool(invokeJavaCallback(rt, pred, "test", "(Ljava/lang/Object;)Z", [a[i]]))) { return true; } }
+			var a = sArr(this), n = a.length;
+			if (n === 0) { return false; }
+			var fn = compileFastCallbackInvoker(rt, pred, "test", "(Ljava/lang/Object;)Z", 1);
+			for (var i = 0; i < n; i++) { if (toBool(fn(a[i]))) { return true; } }
 			return false;
 		}, ["anyMatch", "anyMatch(Ljava/util/function/Predicate;)Z"]);
 		addOverloads(streamMethods, function (pred) {
-			var a = sArr(this);
-			for (var i = 0; i < a.length; i++) { if (!toBool(invokeJavaCallback(rt, pred, "test", "(Ljava/lang/Object;)Z", [a[i]]))) { return false; } }
+			var a = sArr(this), n = a.length;
+			if (n === 0) { return true; }
+			var fn = compileFastCallbackInvoker(rt, pred, "test", "(Ljava/lang/Object;)Z", 1);
+			for (var i = 0; i < n; i++) { if (!toBool(fn(a[i]))) { return false; } }
 			return true;
 		}, ["allMatch", "allMatch(Ljava/util/function/Predicate;)Z"]);
 		addOverloads(streamMethods, function (pred) {
-			var a = sArr(this);
-			for (var i = 0; i < a.length; i++) { if (toBool(invokeJavaCallback(rt, pred, "test", "(Ljava/lang/Object;)Z", [a[i]]))) { return false; } }
+			var a = sArr(this), n = a.length;
+			if (n === 0) { return true; }
+			var fn = compileFastCallbackInvoker(rt, pred, "test", "(Ljava/lang/Object;)Z", 1);
+			for (var i = 0; i < n; i++) { if (toBool(fn(a[i]))) { return false; } }
 			return true;
 		}, ["noneMatch", "noneMatch(Ljava/util/function/Predicate;)Z"]);
 		addOverloads(streamMethods, function () { return makeLong(ctx, sArr(this).length); }, ["count", "count()J"]);
@@ -5562,13 +5804,13 @@
 		}, ["joining", "joining()Ljava/util/stream/Collector;", "joining(Ljava/lang/CharSequence;)Ljava/util/stream/Collector;",
 			"joining(Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/util/stream/Collector;"]);
 		addOverloads(collectorsStatics, function (kFn, vFn) {
+			var kCall = compileFastCallbackInvoker(rt, kFn, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", 1);
+			var vCall = compileFastCallbackInvoker(rt, vFn, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", 1);
 			return ctx.makeObj("java/util/stream/Collector", {
 				_collect: function (a) {
 					var m = ctx.makeObj("java/util/LinkedHashMap", { _entries: [] });
 					for (var i = 0; i < a.length; i++) {
-						mapMethods.put.call(m,
-							invokeJavaCallback(rt, kFn, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", [a[i]]),
-							invokeJavaCallback(rt, vFn, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", [a[i]]));
+						mapMethods.put.call(m, kCall(a[i]), vCall(a[i]));
 					}
 					return m;
 				}
@@ -5581,28 +5823,40 @@
 		}
 		var intStreamMethods = {};
 		addOverloads(intStreamMethods, function () {
-			var nums = this._nums || [], out = new Array(nums.length);
-			for (var i = 0; i < nums.length; i++) { out[i] = ctx.makeObj("java/lang/Integer", { _numValue: nums[i] | 0, value: nums[i] | 0 }); }
+			var nums = this._nums || [], n = nums.length, out = new Array(n);
+			for (var i = 0; i < n; i++) { out[i] = ctx._boxInt(nums[i] | 0); }
 			return ctx.makeObj("java/util/stream/Stream", { _arr: out });
 		}, ["boxed", "boxed()Ljava/util/stream/Stream;"]);
 		addOverloads(intStreamMethods, function (fn) {
-			var nums = this._nums || [], out = new Array(nums.length);
-			for (var i = 0; i < nums.length; i++) { out[i] = invokeJavaCallback(rt, fn, "apply", "(I)Ljava/lang/Object;", [nums[i] | 0]); }
+			var nums = this._nums || [], n = nums.length, out = new Array(n);
+			if (n > 0) {
+				var call = compileFastCallbackInvoker(rt, fn, "apply", "(I)Ljava/lang/Object;", 1);
+				for (var i = 0; i < n; i++) { out[i] = call(nums[i] | 0); }
+			}
 			return ctx.makeObj("java/util/stream/Stream", { _arr: out });
 		}, ["mapToObj", "mapToObj(Ljava/util/function/IntFunction;)Ljava/util/stream/Stream;"]);
 		addOverloads(intStreamMethods, function (pred) {
-			var nums = this._nums || [], out = [];
-			for (var i = 0; i < nums.length; i++) { if (toBool(invokeJavaCallback(rt, pred, "test", "(I)Z", [nums[i] | 0]))) { out.push(nums[i] | 0); } }
+			var nums = this._nums || [], n = nums.length, out = [];
+			if (n > 0) {
+				var call = compileFastCallbackInvoker(rt, pred, "test", "(I)Z", 1);
+				for (var i = 0; i < n; i++) { var v = nums[i] | 0; if (toBool(call(v))) { out.push(v); } }
+			}
 			return makeIntStream(out);
 		}, ["filter", "filter(Ljava/util/function/IntPredicate;)Ljava/util/stream/IntStream;"]);
 		addOverloads(intStreamMethods, function (fn) {
-			var nums = this._nums || [], out = new Array(nums.length);
-			for (var i = 0; i < nums.length; i++) { out[i] = toInt(invokeJavaCallback(rt, fn, "applyAsInt", "(I)I", [nums[i] | 0])); }
+			var nums = this._nums || [], n = nums.length, out = new Array(n);
+			if (n > 0) {
+				var call = compileFastCallbackInvoker(rt, fn, "applyAsInt", "(I)I", 1);
+				for (var i = 0; i < n; i++) { out[i] = toInt(call(nums[i] | 0)); }
+			}
 			return makeIntStream(out);
 		}, ["map", "map(Ljava/util/function/IntUnaryOperator;)Ljava/util/stream/IntStream;"]);
 		addOverloads(intStreamMethods, function (cons) {
-			var nums = this._nums || [];
-			for (var i = 0; i < nums.length; i++) { invokeJavaCallback(rt, cons, "accept", "(I)V", [nums[i] | 0]); }
+			var nums = this._nums || [], n = nums.length;
+			if (n > 0) {
+				var call = compileFastCallbackInvoker(rt, cons, "accept", "(I)V", 1);
+				for (var i = 0; i < n; i++) { call(nums[i] | 0); }
+			}
 		}, ["forEach", "forEach(Ljava/util/function/IntConsumer;)V", "forEachOrdered", "forEachOrdered(Ljava/util/function/IntConsumer;)V"]);
 		addOverloads(intStreamMethods, function () {
 			var nums = this._nums || [], arr = new Int32Array(nums.length);
@@ -6690,72 +6944,230 @@
 		});
 		ctx.regClass("com/google/common/collect/ImmutableMap", { superName: "java/util/LinkedHashMap", interfaces: ["java/util/Map"], staticMethods: immMapStatics });
 
-		function mmMap(o) { return o._mm || (o._mm = []); }
-		function mmFind(o, k) {
-			var es = mmMap(o);
-			for (var i = 0; i < es.length; i++) { if (javaEquals(rt, es[i][0], k)) { return i; } }
-			return -1;
+		var mmMapM = ctx.nativeDefs["java/util/LinkedHashMap"].methods;
+		var mmSetM = ctx.nativeDefs["java/util/LinkedHashSet"].methods;
+		function mmMapEntries(m) { return Array.isArray(m._entries) ? m._entries : (m._entries = []); }
+		function mmEntryKey(e) { return Array.isArray(e) ? e[0] : e._key; }
+		function mmEntryVal(e) { return Array.isArray(e) ? e[1] : e._val; }
+		function mmBackingMap(o) {
+			if (o._map && typeof o._map === "object") { return o._map; }
+			var m = ctx.makeObj("java/util/LinkedHashMap", { _entries: [] });
+			o._map = m;
+			return m;
 		}
-		var multimapMethods = {
-			put: function (k, v) {
-				var es = mmMap(this), idx = mmFind(this, k);
-				if (idx < 0) { es.push([k, [v]]); return true; }
-				var arr = es[idx][1];
-				if (this._isSetMultimap) {
-					for (var di = 0; di < arr.length; di++) { if (javaEquals(rt, arr[di], v)) { return false; } }
+		function mmMapGet(m, k) {
+			if (Array.isArray(m._entries)) { return mmMapM.get.call(m, k); }
+			return rt.invokeInterface(m, "java/util/Map", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", [k]);
+		}
+		function mmMapPut(m, k, v) {
+			if (Array.isArray(m._entries)) { return mmMapM.put.call(m, k, v); }
+			return rt.invokeInterface(m, "java/util/Map", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", [k, v]);
+		}
+		function mmMapRemove(m, k) {
+			if (Array.isArray(m._entries)) { return mmMapM.remove.call(m, k); }
+			return rt.invokeInterface(m, "java/util/Map", "remove", "(Ljava/lang/Object;)Ljava/lang/Object;", [k]);
+		}
+		function mmMapClear(m) {
+			if (Array.isArray(m._entries)) { mmMapM.clear.call(m); }
+			else { rt.invokeInterface(m, "java/util/Map", "clear", "()V", EMPTY_ARGS); }
+		}
+		function mmCreateCol(self) {
+			if (self._factory) {
+				return invokeJavaCallback(rt, self._factory, "get", "()Ljava/lang/Object;", EMPTY_ARGS);
+			}
+			var a = [];
+			var targetCls = self._isSetMultimap ? "java/util/LinkedHashSet" : "java/util/ArrayList";
+			return ctx.makeObj(targetCls, { _arr: a, _items: a });
+		}
+		function mmColSize(col) {
+			if (!col) { return 0; }
+			if (Array.isArray(col._arr)) { return col._arr.length; }
+			return toInt(rt.invokeInterface(col, "java/util/Collection", "size", "()I", EMPTY_ARGS));
+		}
+		function mmColAdd(self, col, v) {
+			if (Array.isArray(col._arr)) {
+				if (self._isSetMultimap || col.__cls === "java/util/LinkedHashSet" || col.__cls === "java/util/HashSet") {
+					return !!mmSetM["add(Ljava/lang/Object;)Z"].call(col, v);
 				}
-				arr.push(v); return true;
-			},
-			"put(Ljava/lang/Object;Ljava/lang/Object;)Z": function (k, v) { return multimapMethods.put.call(this, k, v); },
-			putAll: function (k, vals) {
-				if (arguments.length === 1 && k && k._mm) {
-					for (var i = 0; i < k._mm.length; i++) { multimapMethods.putAll.call(this, k._mm[i][0], k._mm[i][1]); }
-					return true;
+				col._arr.push(v);
+				return true;
+			}
+			return toBool(rt.invokeInterface(col, "java/util/Collection", "add", "(Ljava/lang/Object;)Z", [v]));
+		}
+		function mmColContains(self, col, v) {
+			if (!col) { return false; }
+			if (Array.isArray(col._arr)) {
+				if (self._isSetMultimap || col.__cls === "java/util/LinkedHashSet" || col.__cls === "java/util/HashSet") {
+					return !!mmSetM["contains(Ljava/lang/Object;)Z"].call(col, v);
 				}
-				var items = collectIterable(vals), changed = false;
-				for (var j = 0; j < items.length; j++) { if (multimapMethods.put.call(this, k, items[j])) { changed = true; } }
-				return changed;
-			},
-			get: function (k) {
-				var es = mmMap(this), idx = mmFind(this, k);
-				var targetCls = this._isSetMultimap ? "java/util/LinkedHashSet" : "java/util/ArrayList";
-				if (idx < 0) { return ctx.makeObj(targetCls, { _arr: [] }); }
-				return ctx.makeObj(targetCls, { _arr: es[idx][1] });
-			},
-			containsKey: function (k) {
-				var idx = mmFind(this, k);
-				return idx >= 0 && mmMap(this)[idx][1].length > 0;
-			},
-			"containsKey(Ljava/lang/Object;)Z": function (k) { return multimapMethods.containsKey.call(this, k); },
-			containsEntry: function (k, v) {
-				var idx = mmFind(this, k); if (idx < 0) { return false; }
-				var arr = mmMap(this)[idx][1];
-				for (var i = 0; i < arr.length; i++) { if (javaEquals(rt, arr[i], v)) { return true; } }
+				var a = col._arr;
+				for (var i = 0; i < a.length; i++) { if (javaEquals(rt, a[i], v)) { return true; } }
 				return false;
-			},
-			remove: function (k, v) {
-				var idx = mmFind(this, k); if (idx < 0) { return false; }
-				var arr = mmMap(this)[idx][1];
-				for (var i = 0; i < arr.length; i++) { if (javaEquals(rt, arr[i], v)) { arr.splice(i, 1); if (arr.length === 0) { mmMap(this).splice(idx, 1); } return true; } }
+			}
+			return toBool(rt.invokeInterface(col, "java/util/Collection", "contains", "(Ljava/lang/Object;)Z", [v]));
+		}
+		function mmColRemove(self, col, v) {
+			if (!col) { return false; }
+			if (Array.isArray(col._arr)) {
+				if (self._isSetMultimap || col.__cls === "java/util/LinkedHashSet" || col.__cls === "java/util/HashSet") {
+					return !!mmSetM["remove(Ljava/lang/Object;)Z"].call(col, v);
+				}
+				var a = col._arr;
+				for (var i = 0; i < a.length; i++) {
+					if (javaEquals(rt, a[i], v)) { a.splice(i, 1); return true; }
+				}
 				return false;
-			},
-			removeAll: function (k) {
-				var idx = mmFind(this, k); if (idx < 0) { return ctx.makeObj("java/util/ArrayList", { _arr: [] }); }
-				return ctx.makeObj("java/util/ArrayList", { _arr: mmMap(this).splice(idx, 1)[0][1] });
-			},
-			clear: function () { mmMap(this).length = 0; },
-			size: function () { var es = mmMap(this), n = 0; for (var i = 0; i < es.length; i++) { n += es[i][1].length; } return n; },
-			isEmpty: function () { return multimapMethods.size.call(this) === 0; },
-			keySet: function () { var es = mmMap(this), ks = []; for (var i = 0; i < es.length; i++) { if (es[i][1].length > 0) { ks.push(es[i][0]); } } return ctx.makeObj("java/util/LinkedHashSet", { _arr: ks }); },
-			values: function () { var es = mmMap(this), vs = []; for (var i = 0; i < es.length; i++) { for (var j = 0; j < es[i][1].length; j++) { vs.push(es[i][1][j]); } } return ctx.makeObj("java/util/ArrayList", { _arr: vs }); },
-			asMap: function () { var es = mmMap(this), out = []; for (var i = 0; i < es.length; i++) { if (es[i][1].length > 0) { out.push([es[i][0], ctx.makeObj(this._isSetMultimap ? "java/util/LinkedHashSet" : "java/util/ArrayList", { _arr: es[i][1] })]); } } return ctx.makeObj("java/util/LinkedHashMap", { _entries: out }); }
-		};
+			}
+			return toBool(rt.invokeInterface(col, "java/util/Collection", "remove", "(Ljava/lang/Object;)Z", [v]));
+		}
+		function mmForEachEntry(m, fn) {
+			if (Array.isArray(m._entries)) {
+				var es = m._entries;
+				for (var i = 0; i < es.length; i++) {
+					if (fn(mmEntryKey(es[i]), mmEntryVal(es[i])) === false) { return; }
+				}
+				return;
+			}
+			var esSet = rt.invokeInterface(m, "java/util/Map", "entrySet", "()Ljava/util/Set;", EMPTY_ARGS);
+			var items = collectIterable(esSet);
+			for (var j = 0; j < items.length; j++) {
+				var it = items[j];
+				var k = it._key !== undefined ? it._key : rt.invokeInterface(it, "java/util/Map$Entry", "getKey", "()Ljava/lang/Object;", EMPTY_ARGS);
+				var v = it._val !== undefined ? it._val : rt.invokeInterface(it, "java/util/Map$Entry", "getValue", "()Ljava/lang/Object;", EMPTY_ARGS);
+				if (fn(k, v) === false) { return; }
+			}
+		}
+		var multimapMethods = {};
+		addOverloads(multimapMethods, function (k, v) {
+			var m = mmBackingMap(this);
+			var col = mmMapGet(m, k);
+			if (!col) {
+				col = mmCreateCol(this);
+				mmMapPut(m, k, col);
+			}
+			return mmColAdd(this, col, v);
+		}, ["put", "put(Ljava/lang/Object;Ljava/lang/Object;)Z"]);
+		addOverloads(multimapMethods, function (k, vals) {
+			var self = this;
+			if (arguments.length === 1 && k) {
+				var changedAny = false;
+				var srcMap = k._map || (typeof k.asMap === "function" ? k.asMap() : null);
+				if (srcMap) {
+					mmForEachEntry(srcMap, function (sk, sv) {
+						if (multimapMethods.putAll.call(self, sk, sv)) { changedAny = true; }
+					});
+				}
+				return changedAny;
+			}
+			var items = collectIterable(vals), changed = false;
+			if (items.length > 0) {
+				var m = mmBackingMap(this);
+				var col = mmMapGet(m, k);
+				if (!col) {
+					col = mmCreateCol(this);
+					mmMapPut(m, k, col);
+				}
+				for (var j = 0; j < items.length; j++) {
+					if (mmColAdd(this, col, items[j])) { changed = true; }
+				}
+			}
+			return changed;
+		}, ["putAll", "putAll(Ljava/lang/Object;Ljava/lang/Iterable;)Z", "putAll(Lcom/google/common/collect/Multimap;)Z"]);
+		addOverloads(multimapMethods, function (k) {
+			var m = mmBackingMap(this);
+			var col = mmMapGet(m, k);
+			if (!col) {
+				col = mmCreateCol(this);
+				mmMapPut(m, k, col);
+			}
+			return col;
+		}, ["get", "get(Ljava/lang/Object;)Ljava/util/Collection;", "get(Ljava/lang/Object;)Ljava/util/List;", "get(Ljava/lang/Object;)Ljava/util/Set;"]);
+		addOverloads(multimapMethods, function (k) {
+			var col = mmMapGet(mmBackingMap(this), k);
+			return col != null && mmColSize(col) > 0;
+		}, ["containsKey", "containsKey(Ljava/lang/Object;)Z"]);
+		addOverloads(multimapMethods, function (k, v) {
+			var col = mmMapGet(mmBackingMap(this), k);
+			return mmColContains(this, col, v);
+		}, ["containsEntry", "containsEntry(Ljava/lang/Object;Ljava/lang/Object;)Z"]);
+		addOverloads(multimapMethods, function (v) {
+			var self = this, found = false;
+			mmForEachEntry(mmBackingMap(this), function (_k, col) {
+				if (mmColContains(self, col, v)) { found = true; return false; }
+			});
+			return found;
+		}, ["containsValue", "containsValue(Ljava/lang/Object;)Z"]);
+		addOverloads(multimapMethods, function (k, v) {
+			var m = mmBackingMap(this);
+			var col = mmMapGet(m, k);
+			if (!col) { return false; }
+			var removed = mmColRemove(this, col, v);
+			if (removed && mmColSize(col) === 0) { mmMapRemove(m, k); }
+			return removed;
+		}, ["remove", "remove(Ljava/lang/Object;Ljava/lang/Object;)Z"]);
+		addOverloads(multimapMethods, function (k) {
+			var col = mmMapRemove(mmBackingMap(this), k);
+			return col || mmCreateCol(this);
+		}, ["removeAll", "removeAll(Ljava/lang/Object;)Ljava/util/Collection;", "removeAll(Ljava/lang/Object;)Ljava/util/List;", "removeAll(Ljava/lang/Object;)Ljava/util/Set;"]);
+		addOverloads(multimapMethods, function () { mmMapClear(mmBackingMap(this)); }, ["clear", "clear()V"]);
+		addOverloads(multimapMethods, function () {
+			var n = 0;
+			mmForEachEntry(mmBackingMap(this), function (_k, col) { n += mmColSize(col); });
+			return n;
+		}, ["size", "size()I"]);
+		addOverloads(multimapMethods, function () {
+			var empty = true;
+			mmForEachEntry(mmBackingMap(this), function (_k, col) {
+				if (mmColSize(col) > 0) { empty = false; return false; }
+			});
+			return empty;
+		}, ["isEmpty", "isEmpty()Z"]);
+		addOverloads(multimapMethods, function () {
+			var ks = [];
+			mmForEachEntry(mmBackingMap(this), function (k, col) {
+				if (mmColSize(col) > 0) { ks.push(k); }
+			});
+			return ctx.makeObj("java/util/LinkedHashSet", { _arr: ks, _items: ks });
+		}, ["keySet", "keySet()Ljava/util/Set;"]);
+		addOverloads(multimapMethods, function () {
+			var vs = [];
+			mmForEachEntry(mmBackingMap(this), function (_k, col) {
+				var items = Array.isArray(col._arr) ? col._arr : collectIterable(col);
+				for (var j = 0; j < items.length; j++) { vs.push(items[j]); }
+			});
+			return makeJavaList(ctx, vs);
+		}, ["values", "values()Ljava/util/Collection;"]);
+		addOverloads(multimapMethods, function () {
+			var m = mmBackingMap(this);
+			if (Array.isArray(m._entries)) {
+				var es = m._entries, hasEmpty = false;
+				for (var i = 0; i < es.length; i++) {
+					if (mmColSize(mmEntryVal(es[i])) === 0) { hasEmpty = true; break; }
+				}
+				if (!hasEmpty) { return m; }
+			}
+			var out = [];
+			mmForEachEntry(m, function (k, col) {
+				if (mmColSize(col) > 0) { out.push([k, col]); }
+			});
+			return ctx.makeObj("java/util/LinkedHashMap", { _entries: out });
+		}, ["asMap", "asMap()Ljava/util/Map;"]);
 		ctx.regClass("com/google/common/collect/Multimap", { isInterface: true, methods: multimapMethods });
 		ctx.regClass("com/google/common/collect/ListMultimap", { isInterface: true, interfaces: ["com/google/common/collect/Multimap"], methods: multimapMethods });
 		ctx.regClass("com/google/common/collect/SetMultimap", { isInterface: true, interfaces: ["com/google/common/collect/Multimap"], methods: multimapMethods });
-		ctx.regClass("com/google/common/collect/ArrayListMultimap", { interfaces: ["com/google/common/collect/ListMultimap"], methods: multimapMethods, staticMethods: { create: function () { return ctx.makeObj("com/google/common/collect/ArrayListMultimap", { _mm: [] }); } } });
-		ctx.regClass("com/google/common/collect/LinkedListMultimap", { interfaces: ["com/google/common/collect/ListMultimap"], methods: multimapMethods, staticMethods: { create: function () { return ctx.makeObj("com/google/common/collect/LinkedListMultimap", { _mm: [] }); } } });
-		ctx.regClass("com/google/common/collect/HashMultimap", { interfaces: ["com/google/common/collect/SetMultimap"], methods: multimapMethods, staticMethods: { create: function () { return ctx.makeObj("com/google/common/collect/HashMultimap", { _mm: [], _isSetMultimap: true }); } } });
+		function makeMmFactory(clsName, isSet) {
+			var fn = function (arg) {
+				var obj = ctx.makeObj(clsName, { _map: ctx.makeObj("java/util/LinkedHashMap", { _entries: [] }), _isSetMultimap: !!isSet });
+				if (arguments.length === 1 && arg && typeof arg === "object") { multimapMethods.putAll.call(obj, arg); }
+				return obj;
+			};
+			var s = {};
+			addOverloads(s, fn, ["create", "create()L" + clsName + ";", "create(II)L" + clsName + ";", "create(Lcom/google/common/collect/Multimap;)L" + clsName + ";"]);
+			return s;
+		}
+		ctx.regClass("com/google/common/collect/ArrayListMultimap", { interfaces: ["com/google/common/collect/ListMultimap"], methods: multimapMethods, staticMethods: makeMmFactory("com/google/common/collect/ArrayListMultimap", false) });
+		ctx.regClass("com/google/common/collect/LinkedListMultimap", { interfaces: ["com/google/common/collect/ListMultimap"], methods: multimapMethods, staticMethods: makeMmFactory("com/google/common/collect/LinkedListMultimap", false) });
+		ctx.regClass("com/google/common/collect/HashMultimap", { interfaces: ["com/google/common/collect/SetMultimap"], methods: multimapMethods, staticMethods: makeMmFactory("com/google/common/collect/HashMultimap", true) });
 		ctx.regClass("com/google/common/collect/BiMap", { isInterface: true, interfaces: ["java/util/Map"] });
 		ctx.regClass("com/google/common/collect/HashBiMap", {
 			superName: "java/util/HashMap", interfaces: ["com/google/common/collect/BiMap"],
@@ -6769,90 +7181,120 @@
 				makeMap: function () { return ctx.makeObj("java/util/concurrent/ConcurrentHashMap", { _entries: [] }); }
 			}
 		});
-		function tblRows(o) { return o._rows || (o._rows = []); }
-		function tblFindRow(o, r) {
-			var rows = tblRows(o);
-			for (var i = 0; i < rows.length; i++) { if (javaEquals(rt, rows[i][0], r)) { return i; } }
-			return -1;
+		function tblRowsMap(o) {
+			if (o._rows && typeof o._rows === "object" && !Array.isArray(o._rows)) { return o._rows; }
+			var m = ctx.makeObj("java/util/LinkedHashMap", { _entries: [] });
+			if (Array.isArray(o._rows)) {
+				for (var i = 0; i < o._rows.length; i++) {
+					mmMapM.put.call(m, o._rows[i][0], o._rows[i][1]);
+				}
+			}
+			o._rows = m;
+			return m;
 		}
-		var tableMethods = {
-			put: function (r, c, v) {
-				var rows = tblRows(this), ri = tblFindRow(this, r);
-				var colMap;
-				if (ri < 0) {
-					colMap = ctx.makeObj("java/util/LinkedHashMap", { _entries: [] });
-					rows.push([r, colMap]);
-				} else {
-					colMap = rows[ri][1];
-				}
-				return ctx.nativeDefs["java/util/LinkedHashMap"].methods.put.call(colMap, c, v);
-			},
-			"put(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;": function (r, c, v) { return tableMethods.put.call(this, r, c, v); },
-			get: function (r, c) {
-				var ri = tblFindRow(this, r);
-				if (ri < 0) { return null; }
-				return ctx.nativeDefs["java/util/LinkedHashMap"].methods.get.call(tblRows(this)[ri][1], c);
-			},
-			contains: function (r, c) {
-				var ri = tblFindRow(this, r);
-				if (ri < 0) { return false; }
-				return ctx.nativeDefs["java/util/LinkedHashMap"].methods.containsKey.call(tblRows(this)[ri][1], c);
-			},
-			containsRow: function (r) { return tblFindRow(this, r) >= 0; },
-			remove: function (r, c) {
-				var ri = tblFindRow(this, r);
-				if (ri < 0) { return null; }
-				return ctx.nativeDefs["java/util/LinkedHashMap"].methods.remove.call(tblRows(this)[ri][1], c);
-			},
-			row: function (r) {
-				var ri = tblFindRow(this, r);
-				if (ri < 0) {
-					var m = ctx.makeObj("java/util/LinkedHashMap", { _entries: [] });
-					tblRows(this).push([r, m]);
-					return m;
-				}
-				return tblRows(this)[ri][1];
-			},
-			rowMap: function () {
-				var out = ctx.makeObj("java/util/LinkedHashMap", { _entries: [] });
-				var rows = tblRows(this);
-				for (var i = 0; i < rows.length; i++) {
-					ctx.nativeDefs["java/util/LinkedHashMap"].methods.put.call(out, rows[i][0], rows[i][1]);
-				}
-				return out;
-			},
-			rowKeySet: function () {
-				var ks = [], rows = tblRows(this);
-				for (var i = 0; i < rows.length; i++) { ks.push(rows[i][0]); }
-				return ctx.makeObj("java/util/LinkedHashSet", { _arr: ks });
-			},
-			values: function () {
-				var vs = [], rows = tblRows(this);
-				for (var i = 0; i < rows.length; i++) {
-					var es = rows[i][1]._entries || [];
-					for (var j = 0; j < es.length; j++) { vs.push(es[j][1]); }
-				}
-				return ctx.makeObj("java/util/ArrayList", { _arr: vs });
-			},
-			clear: function () { tblRows(this).length = 0; },
-			size: function () {
-				var n = 0, rows = tblRows(this);
-				for (var i = 0; i < rows.length; i++) { n += (rows[i][1]._entries || []).length; }
-				return n;
-			},
-			isEmpty: function () { return tableMethods.size.call(this) === 0; }
-		};
+		var tableMethods = {};
+		addOverloads(tableMethods, function (r, c, v) {
+			var rows = tblRowsMap(this);
+			var colMap = mmMapM.get.call(rows, r);
+			if (!colMap) {
+				colMap = ctx.makeObj("java/util/LinkedHashMap", { _entries: [] });
+				mmMapM.put.call(rows, r, colMap);
+			}
+			return mmMapM.put.call(colMap, c, v);
+		}, ["put", "put(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"]);
+		addOverloads(tableMethods, function (r, c) {
+			var colMap = mmMapM.get.call(tblRowsMap(this), r);
+			return colMap ? mmMapM.get.call(colMap, c) : null;
+		}, ["get", "get(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"]);
+		addOverloads(tableMethods, function (r, c) {
+			var colMap = mmMapM.get.call(tblRowsMap(this), r);
+			return !!(colMap && mmMapM.containsKey.call(colMap, c));
+		}, ["contains", "contains(Ljava/lang/Object;Ljava/lang/Object;)Z"]);
+		addOverloads(tableMethods, function (r) {
+			var colMap = mmMapM.get.call(tblRowsMap(this), r);
+			return !!(colMap && mmMapEntries(colMap).length > 0);
+		}, ["containsRow", "containsRow(Ljava/lang/Object;)Z"]);
+		addOverloads(tableMethods, function (c) {
+			var es = mmMapEntries(tblRowsMap(this));
+			for (var i = 0; i < es.length; i++) {
+				if (mmMapM.containsKey.call(mmEntryVal(es[i]), c)) { return true; }
+			}
+			return false;
+		}, ["containsColumn", "containsColumn(Ljava/lang/Object;)Z"]);
+		addOverloads(tableMethods, function (r, c) {
+			var rows = tblRowsMap(this);
+			var colMap = mmMapM.get.call(rows, r);
+			if (!colMap) { return null; }
+			var old = mmMapM.remove.call(colMap, c);
+			if (mmMapEntries(colMap).length === 0) { mmMapM.remove.call(rows, r); }
+			return old;
+		}, ["remove", "remove(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"]);
+		addOverloads(tableMethods, function (r) {
+			var rows = tblRowsMap(this);
+			var colMap = mmMapM.get.call(rows, r);
+			if (!colMap) {
+				colMap = ctx.makeObj("java/util/LinkedHashMap", { _entries: [] });
+				mmMapM.put.call(rows, r, colMap);
+			}
+			return colMap;
+		}, ["row", "row(Ljava/lang/Object;)Ljava/util/Map;"]);
+		addOverloads(tableMethods, function () {
+			var rows = tblRowsMap(this);
+			var es = mmMapEntries(rows), hasEmpty = false;
+			for (var i = 0; i < es.length; i++) {
+				if (mmMapEntries(mmEntryVal(es[i])).length === 0) { hasEmpty = true; break; }
+			}
+			if (!hasEmpty) { return rows; }
+			var out = ctx.makeObj("java/util/LinkedHashMap", { _entries: [] });
+			for (var j = 0; j < es.length; j++) {
+				var rm = mmEntryVal(es[j]);
+				if (mmMapEntries(rm).length > 0) { mmMapM.put.call(out, mmEntryKey(es[j]), rm); }
+			}
+			return out;
+		}, ["rowMap", "rowMap()Ljava/util/Map;"]);
+		addOverloads(tableMethods, function () {
+			var ks = [], es = mmMapEntries(tblRowsMap(this));
+			for (var i = 0; i < es.length; i++) {
+				if (mmMapEntries(mmEntryVal(es[i])).length > 0) { ks.push(mmEntryKey(es[i])); }
+			}
+			return ctx.makeObj("java/util/LinkedHashSet", { _arr: ks, _items: ks });
+		}, ["rowKeySet", "rowKeySet()Ljava/util/Set;"]);
+		addOverloads(tableMethods, function () {
+			var vs = [], es = mmMapEntries(tblRowsMap(this));
+			for (var i = 0; i < es.length; i++) {
+				var ces = mmMapEntries(mmEntryVal(es[i]));
+				for (var j = 0; j < ces.length; j++) { vs.push(mmEntryVal(ces[j])); }
+			}
+			return makeJavaList(ctx, vs);
+		}, ["values", "values()Ljava/util/Collection;"]);
+		addOverloads(tableMethods, function () { mmMapM.clear.call(tblRowsMap(this)); }, ["clear", "clear()V"]);
+		addOverloads(tableMethods, function () {
+			var n = 0, es = mmMapEntries(tblRowsMap(this));
+			for (var i = 0; i < es.length; i++) { n += mmMapEntries(mmEntryVal(es[i])).length; }
+			return n;
+		}, ["size", "size()I"]);
+		addOverloads(tableMethods, function () {
+			var es = mmMapEntries(tblRowsMap(this));
+			for (var i = 0; i < es.length; i++) {
+				if (mmMapEntries(mmEntryVal(es[i])).length > 0) { return false; }
+			}
+			return true;
+		}, ["isEmpty", "isEmpty()Z"]);
 		ctx.regClass("com/google/common/collect/Table", { isInterface: true, methods: tableMethods });
+		var hbtStatics = {};
+		addOverloads(hbtStatics, function () {
+			return ctx.makeObj("com/google/common/collect/HashBasedTable", { _rows: ctx.makeObj("java/util/LinkedHashMap", { _entries: [] }) });
+		}, ["create", "create()Lcom/google/common/collect/HashBasedTable;", "create(II)Lcom/google/common/collect/HashBasedTable;"]);
 		ctx.regClass("com/google/common/collect/HashBasedTable", {
 			interfaces: ["com/google/common/collect/Table"],
 			methods: tableMethods,
-			staticMethods: { create: function () { return ctx.makeObj("com/google/common/collect/HashBasedTable", { _rows: [] }); } }
+			staticMethods: hbtStatics
 		});
 		ctx.regClass("com/google/common/collect/Tables", {
 			staticMethods: {
-				newCustomTable: function () { return ctx.makeObj("com/google/common/collect/HashBasedTable", { _rows: [] }); },
-				unmodifiableTable: function (t) { return t || ctx.makeObj("com/google/common/collect/HashBasedTable", { _rows: [] }); },
-				synchronizedTable: function (t) { return t || ctx.makeObj("com/google/common/collect/HashBasedTable", { _rows: [] }); }
+				newCustomTable: function () { return ctx.makeObj("com/google/common/collect/HashBasedTable", { _rows: ctx.makeObj("java/util/LinkedHashMap", { _entries: [] }) }); },
+				unmodifiableTable: function (t) { return t || ctx.makeObj("com/google/common/collect/HashBasedTable", { _rows: ctx.makeObj("java/util/LinkedHashMap", { _entries: [] }) }); },
+				synchronizedTable: function (t) { return t || ctx.makeObj("com/google/common/collect/HashBasedTable", { _rows: ctx.makeObj("java/util/LinkedHashMap", { _entries: [] }) }); }
 			}
 		});
 		ctx.regClass("org/apache/commons/lang3/StringUtils", {
@@ -10421,22 +10863,26 @@
 			return n;
 		}
 		function guavaCacheMap(self) {
-			return self._map || (self._map = ctx.makeObj("java/util/HashMap", { _entries: [] }));
+			return self._map || (self._map = ctx.makeObj("java/util/LinkedHashMap", { _entries: [] }));
 		}
 		function guavaCachePrune(self, now) {
 			var m = self._map;
 			if (!m) { return; }
-			var hm = ctx.nativeDefs["java/util/HashMap"].methods;
+			var hm = ctx.nativeDefs["java/util/LinkedHashMap"].methods;
 			var ts = self._timestamps;
 			var expMs = self._expireMs | 0;
 			if (expMs > 0 && ts && m._entries && m._entries.length > 0) {
-				var es = m._entries;
-				for (var i = es.length - 1; i >= 0; i--) {
-					var ek = es[i][0];
-					var t = ts.get(ek);
-					if (t !== undefined && (now - t) > expMs) {
-						hm.remove.call(m, ek);
-						ts.delete(ek);
+				var pruneInterval = expMs < 1000 ? expMs : 1000;
+				if (!self._lastPruneMs || (now - self._lastPruneMs) >= pruneInterval) {
+					self._lastPruneMs = now;
+					var es = m._entries;
+					for (var i = es.length - 1; i >= 0; i--) {
+						var ek = es[i][0];
+						var t = ts.get(ek);
+						if (t !== undefined && (now - t) > expMs) {
+							hm.remove.call(m, ek);
+							ts.delete(ek);
+						}
 					}
 				}
 			}
@@ -10454,7 +10900,7 @@
 			methods: {
 				getIfPresent: function (k) {
 					var m = guavaCacheMap(this);
-					var hm = ctx.nativeDefs["java/util/HashMap"].methods;
+					var hm = ctx.nativeDefs["java/util/LinkedHashMap"].methods;
 					var val = hm.get.call(m, k);
 					if (val !== null && val !== undefined && (this._expireMs | 0) > 0 && this._timestamps) {
 						var now = Date.now();
@@ -10470,7 +10916,7 @@
 				},
 				put: function (k, v) {
 					var m = guavaCacheMap(this);
-					var hm = ctx.nativeDefs["java/util/HashMap"].methods;
+					var hm = ctx.nativeDefs["java/util/LinkedHashMap"].methods;
 					hm.put.call(m, k, v);
 					var now = (this._expireMs | 0) > 0 ? Date.now() : 0;
 					if (now > 0) {
@@ -10480,15 +10926,15 @@
 					if ((this._maxSize | 0) > 0 || now > 0) { guavaCachePrune(this, now); }
 				},
 				invalidate: function (k) {
-					if (this._map) { ctx.nativeDefs["java/util/HashMap"].methods.remove.call(this._map, k); }
+					if (this._map) { ctx.nativeDefs["java/util/LinkedHashMap"].methods.remove.call(this._map, k); }
 					if (this._timestamps) { this._timestamps.delete(k); }
 				},
 				invalidateAll: function () {
-					if (this._map) { ctx.nativeDefs["java/util/HashMap"].methods.clear.call(this._map); }
+					if (this._map) { ctx.nativeDefs["java/util/LinkedHashMap"].methods.clear.call(this._map); }
 					if (this._timestamps) { this._timestamps.clear(); }
 				},
 				asMap: function () { return guavaCacheMap(this); },
-				size: function () { return makeLong(ctx, this._map ? ctx.nativeDefs["java/util/HashMap"].methods.size.call(this._map) : 0); }
+				size: function () { return makeLong(ctx, this._map ? ctx.nativeDefs["java/util/LinkedHashMap"].methods.size.call(this._map) : 0); }
 			}
 		});
 		ctx.regClass("com/google/common/cache/CacheBuilder", {
@@ -10500,11 +10946,12 @@
 				weakValues: RET_THIS, concurrencyLevel: RET_THIS,
 				build: function () {
 					return ctx.makeObj("com/google/common/cache/Cache", {
-						_map: ctx.makeObj("java/util/HashMap", { _entries: [] }),
+						_map: ctx.makeObj("java/util/LinkedHashMap", { _entries: [] }),
 						_maxSize: this._maxSize || 0,
 						_expireMs: this._expireMs || 0,
 						_expireOnAccess: !!this._expireOnAccess,
-						_timestamps: (this._expireMs || 0) > 0 ? new Map() : null
+						_timestamps: (this._expireMs || 0) > 0 ? new Map() : null,
+						_lastPruneMs: 0
 					});
 				}
 			},

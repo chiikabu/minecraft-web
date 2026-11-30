@@ -1757,7 +1757,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/network/CipherBase.java",
           "edits": "twins/net/minecraft/network/CipherBase.json",
-          "sha256": "e3bd0adde6508f328551ba4fba54922b30b8b80c0b24884989d61b764526b52e"
+          "sha256": "3bb0721c6d683213dc5fd0eb522b2e63f906193c5cb5f86609c0210e39936dfc"
         }
       ]
     },
