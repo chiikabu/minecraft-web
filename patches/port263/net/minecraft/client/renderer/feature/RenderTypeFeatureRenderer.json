@@ -1,1 +1,32 @@
-[{"start":2547,"delete":0,"insert":"            FeatureRenderDispatcher.churnDrawsIssued++;\n            FeatureRenderDispatcher.churnDrawIndexCount += info.indexCount();\n"},{"start":2745,"delete":0,"insert":"         } else {\n            FeatureRenderDispatcher.churnDrawsEmpty++;\n"}]
+[
+  {
+    "start": 1701,
+    "delete": 69,
+    "insert": ""
+  },
+  {
+    "start": 1806,
+    "delete": 1,
+    "insert": "this.currentG"
+  },
+  {
+    "start": 1830,
+    "delete": 3,
+    "insert": ""
+  },
+  {
+    "start": 1886,
+    "delete": 11,
+    "insert": ""
+  },
+  {
+    "start": 2547,
+    "delete": 0,
+    "insert": "            FeatureRenderDispatcher.churnDrawsIssued++;\n            FeatureRenderDispatcher.churnDrawIndexCount += info.indexCount();\n"
+  },
+  {
+    "start": 2745,
+    "delete": 0,
+    "insert": "         } else {\n            FeatureRenderDispatcher.churnDrawsEmpty++;\n"
+  }
+]

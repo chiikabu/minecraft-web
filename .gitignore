@@ -293,3 +293,8 @@ relays.local.txt
 /target_teavm_263/src/main/java/net/minecraft/client/color/block/BlockTintCache.java
 /port263/java/net/minecraft/client/KeyboardHandler.java
 /port263/java/net/minecraft/client/multiplayer/MultiPlayerGameMode.java
+/target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/densityfunction/op/IntervalSelectFunction.java
+/target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/densityfunction/op/RangeChoiceFunction.java
+/target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/densityfunction/op/LerpFunction.java
+/target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/synth/NoiseStack.java
+/target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/densityfunction/generator/NoiseFunction.java

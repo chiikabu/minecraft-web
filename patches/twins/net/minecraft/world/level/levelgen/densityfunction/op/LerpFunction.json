@@ -1,0 +1,73 @@
+[
+  {
+    "start": 3401,
+    "delete": 0,
+    "insert": [
+      "         int size = outputBuffer.size();\n         if (size == 0) {\n            return;\n         }\n\n         boolean allZero = true;\n         boolean allOne = true;\n         for (int i = 0; i < size; i++) {\n            float a = outputBuffer.get(i);\n            if (a != 0.0F) {\n               allZero = false;\n            }\n            if (a != 1.0F) {\n               allOne = false;\n            }\n            if (!allZero && !allOne) {\n               break;\n            }\n         }\n         if (allZero) {\n            outputBuffer.fill(this.first);\n            return;\n         }\n         if (allOne) {\n            this.second",
+      {
+        "copy": 4853,
+        "length": 45
+      },
+      "\n            return;\n         }\n"
+    ]
+  },
+  {
+    "start": 3586,
+    "delete": 13,
+    "insert": ""
+  },
+  {
+    "start": 3603,
+    "delete": 2,
+    "insert": ""
+  },
+  {
+    "start": 4899,
+    "delete": 0,
+    "insert": [
+      "         int size = outputBuffer.size();\n         if (size == 0) {\n            return;\n         }\n\n         boolean allZero = true;\n         boolean allOne = true;\n         for (int i = 0; i < size; i++) {\n            float a = outputBuffer.get(i);\n            if (a != 0.0F) {\n               allZero = false;\n            }\n            if (a != 1.0F) {\n               allOne = false;\n            }\n            if (!allZero && !allOne) {\n               break;\n            }\n         }\n         if (allOne) {\n            outputBuffer.fill(this.second);\n            return;\n         }\n         if (allZero",
+      {
+        "copy": 4977,
+        "length": 49
+      },
+      "outputBuffer, volume);\n            return;\n         }\n"
+    ]
+  },
+  {
+    "start": 5081,
+    "delete": 13,
+    "insert": ""
+  },
+  {
+    "start": 5098,
+    "delete": 2,
+    "insert": ""
+  },
+  {
+    "start": 6360,
+    "delete": 0,
+    "insert": [
+      "         int size = outputBuffer.size();\n         if (size == 0) {\n            return;\n         }\n\n         boolean allZero = true;\n         boolean allOne = true;\n         for (int i = 0; i < size; i++) {\n            float a = outputBuffer.get(i);\n            if (a != 0.0F) {\n               allZero = false;\n            }\n            if (a != 1.0F) {\n               allOne = false;\n            }\n            if (!allZero && !allOne) {\n               break;\n            }\n         }\n         if (allZero",
+      {
+        "copy": 4977,
+        "length": 49
+      },
+      "outputBuffer, volume);\n            return;\n         }\n         if (allOne) {\n            this.second",
+      {
+        "copy": 6314,
+        "length": 45
+      },
+      "\n            return;\n         }\n"
+    ]
+  },
+  {
+    "start": 6703,
+    "delete": 13,
+    "insert": ""
+  },
+  {
+    "start": 6720,
+    "delete": 2,
+    "insert": ""
+  }
+]

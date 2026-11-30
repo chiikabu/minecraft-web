@@ -361,8 +361,103 @@ public final class WebWorkerTransport {
 		"return URL.createObjectURL(new Blob([js], {type: 'text/javascript'}));")
 	public static native String blobUrl(String js);
 
+	private static final int IPC_STAGE_MAX_RETAIN = 262_144;
+	private static long ipcStagePtr;
+	private static int ipcStageCap;
+
+	private static void copyBytesToLinear(final byte[] src, final int srcOff, final long dstPtr, final int len) {
+		int i = 0;
+		int limit8 = len & ~7;
+		long p = dstPtr;
+		while (i < limit8) {
+			int idx = srcOff + i;
+			long lo = ((long)(src[idx] & 0xFF))
+				| (((long)(src[idx + 1] & 0xFF)) << 8)
+				| (((long)(src[idx + 2] & 0xFF)) << 16)
+				| (((long)(src[idx + 3] & 0xFF)) << 24);
+			long hi = ((long)(src[idx + 4] & 0xFF))
+				| (((long)(src[idx + 5] & 0xFF)) << 8)
+				| (((long)(src[idx + 6] & 0xFF)) << 16)
+				| (((long)(src[idx + 7] & 0xFF)) << 24);
+			org.lwjgl.system.MemoryUtil.memPutLong(p, lo | (hi << 32));
+			p += 8L;
+			i += 8;
+		}
+		if ((len - i) >= 4) {
+			int idx = srcOff + i;
+			int word = (src[idx] & 0xFF)
+				| ((src[idx + 1] & 0xFF) << 8)
+				| ((src[idx + 2] & 0xFF) << 16)
+				| ((src[idx + 3] & 0xFF) << 24);
+			org.lwjgl.system.MemoryUtil.memPutInt(p, word);
+			p += 4L;
+			i += 4;
+		}
+		while (i < len) {
+			org.lwjgl.system.MemoryUtil.memPutByte(p, src[srcOff + i]);
+			p += 1L;
+			i++;
+		}
+	}
+
+	public static Int8Array copySliceToInt8(final byte[] data, final int offset, final int length) {
+		if (length <= 0) {
+			return Int8Array.create(0);
+		}
+		if (offset == 0 && length == data.length) {
+			return Int8Array.copyFromJavaArray(data);
+		}
+		if (org.lwjgl.system.MemoryUtil.LINEAR && hasTeavmMemory()) {
+			boolean temp = length > IPC_STAGE_MAX_RETAIN;
+			long ptr;
+			if (temp) {
+				ptr = org.lwjgl.system.MemoryUtil.nmemAlloc(length);
+			} else {
+				if (ipcStagePtr == org.lwjgl.system.MemoryUtil.NULL || ipcStageCap < length) {
+					if (ipcStagePtr != org.lwjgl.system.MemoryUtil.NULL) {
+						org.lwjgl.system.MemoryUtil.nmemFree(ipcStagePtr);
+					}
+					int cap = ipcStageCap > 0 ? ipcStageCap : 4096;
+					while (cap < length) {
+						cap <<= 1;
+					}
+					if (cap > IPC_STAGE_MAX_RETAIN) {
+						cap = IPC_STAGE_MAX_RETAIN;
+					}
+					ipcStagePtr = org.lwjgl.system.MemoryUtil.nmemAlloc(cap);
+					ipcStageCap = cap;
+				}
+				ptr = ipcStagePtr;
+			}
+			try {
+				copyBytesToLinear(data, offset, ptr, length);
+				return sliceLinearToInt8((int)ptr, length);
+			} finally {
+				if (temp) {
+					org.lwjgl.system.MemoryUtil.nmemFree(ptr);
+				}
+			}
+		}
+		byte[] trimmed = new byte[length];
+		System.arraycopy(data, offset, trimmed, 0, length);
+		return Int8Array.copyFromJavaArray(trimmed);
+	}
+
+	@JSBody(script = "return !!(globalThis.__teavmMemory && globalThis.__teavmMemory.buffer);")
+	private static native boolean hasTeavmMemory();
+
+	@JSBody(params = {"ptr", "len"}, script =
+		"var out = new Int8Array(len | 0);"
+		+ "out.set(new Int8Array(globalThis.__teavmMemory.buffer, ptr >>> 0, len | 0));"
+		+ "return out;")
+	private static native Int8Array sliceLinearToInt8(int ptr, int len);
+
 	public static void send(final JSObject worker, final String channel, final byte[] data) {
 		postTransfer(worker, channel, Int8Array.copyFromJavaArray(data));
+	}
+
+	public static void send(final JSObject worker, final String channel, final byte[] data, final int offset, final int length) {
+		postTransfer(worker, channel, copySliceToInt8(data, offset, length));
 	}
 
 	@JSBody(params = {"worker", "ch", "view"}, script =
@@ -399,6 +494,10 @@ public final class WebWorkerTransport {
 
 	public static void selfSend(final String channel, final byte[] data) {
 		selfPostTransfer(channel, Int8Array.copyFromJavaArray(data));
+	}
+
+	public static void selfSend(final String channel, final byte[] data, final int offset, final int length) {
+		selfPostTransfer(channel, copySliceToInt8(data, offset, length));
 	}
 
 	@JSBody(params = {"ch", "view"}, script =

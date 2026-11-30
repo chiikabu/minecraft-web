@@ -284,7 +284,7 @@
         {
           "path": "port263/java/com/mojang/renderpearl/backend/opengl/GlTransientMemory.java",
           "edits": "port263/com/mojang/renderpearl/backend/opengl/GlTransientMemory.json",
-          "sha256": "a01b3d0a9cee7e13fda1af0b765f3935529009c99c569acf4ccc40981fd51e28"
+          "sha256": "354eebc48390b1b0ff5bf56ff8d0fe75388fc26542862bc5639d3211ac303613"
         }
       ]
     },
@@ -834,7 +834,7 @@
         {
           "path": "port263/java/net/minecraft/client/renderer/block/BlockModelLighter.java",
           "edits": "port263/net/minecraft/client/renderer/block/BlockModelLighter.json",
-          "sha256": "c72c0274f22e335f894f321fdc172032cf0d64b123cda92b734d54ae62cb892d"
+          "sha256": "c3ad4f587fbb9c0e3fd271d63f60686d40501535f5c521065adcfcf7b415100e"
         }
       ]
     },
@@ -844,7 +844,7 @@
         {
           "path": "port263/java/net/minecraft/client/renderer/block/FluidRenderer.java",
           "edits": "port263/net/minecraft/client/renderer/block/FluidRenderer.json",
-          "sha256": "2358caf767630b004cca1084e9f76aa4d4229830921572773b7d317cd5b670b7"
+          "sha256": "03d6a5304b85bdbb2ba34ee5d128927e53a461b529654dc4e4f44f8f1577f63f"
         }
       ]
     },
@@ -999,7 +999,7 @@
         {
           "path": "port263/java/net/minecraft/client/renderer/feature/RenderTypeFeatureRenderer.java",
           "edits": "port263/net/minecraft/client/renderer/feature/RenderTypeFeatureRenderer.json",
-          "sha256": "89768e7636a36b8b9668fddc48abbca4209187b6074ccfafe0f5e7d37b8845ec"
+          "sha256": "2dcbcf70d7fbfd420783e2c6cd6964baf7cce8491f02797afeb437a8c8192a28"
         }
       ]
     },
@@ -1704,7 +1704,7 @@
         {
           "path": "port263/java/net/minecraft/world/level/chunk/PalettedContainer.java",
           "edits": "port263/net/minecraft/world/level/chunk/PalettedContainer.json",
-          "sha256": "997473718b5d44b514fc077681a2685de75e77f904a26e4d4ccbe52c117bd4b4"
+          "sha256": "29b1ca3dfc16813073aa5666e03bc006d2a901abe8f364c977ac90e85c2e5953"
         }
       ]
     },
@@ -1734,7 +1734,7 @@
         {
           "path": "port263/java/net/minecraft/world/level/levelgen/Aquifer.java",
           "edits": "port263/net/minecraft/world/level/levelgen/Aquifer.json",
-          "sha256": "8341e6b48a3368ef433e9fe5ecbc309b815543beff098de4876e989cdf286fe5"
+          "sha256": "1a46b98d889cf33f2c069a5e91c4600c4bdbcd2c095dd3d35784aab18c79e8c2"
         }
       ]
     },
@@ -1784,7 +1784,7 @@
         {
           "path": "port263/java/net/minecraft/world/level/lighting/LayerLightSectionStorage.java",
           "edits": "port263/net/minecraft/world/level/lighting/LayerLightSectionStorage.json",
-          "sha256": "4faf70a909a877523a183ed96925f465a26cdc5f8701790efc029f36b7e8bf78"
+          "sha256": "5b71d23c83a24a9e4091e27362089e1066fd056d5a0a4fd3f6c8c534a102fa11"
         }
       ]
     },
@@ -2558,7 +2558,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/synth/SmearedPerlinNoise.java",
           "edits": "twins/net/minecraft/world/level/levelgen/synth/SmearedPerlinNoise.json",
-          "sha256": "ab6749614847e0c00e3033646779bddbde2f882d4255c55087451e3b080db544"
+          "sha256": "c62f985a0e482197599bd5e8e6515f6e265c20069fc97e8fdedd122b77224f64"
         }
       ]
     },
@@ -2680,6 +2680,61 @@
           "path": "port263/java/net/minecraft/client/sounds/SoundEngine.java",
           "edits": "port263/net/minecraft/client/sounds/SoundEngine.json",
           "sha256": "34ef852e25b129cd43b0ce3df499e739668c5f4e6d25c43b0ffb48d45c4cd8e5"
+        }
+      ]
+    },
+    "net/minecraft/world/level/levelgen/densityfunction/op/IntervalSelectFunction": {
+      "raw": "bc4a12505aa6bb1b588863909250731dde5d0470947c5c23cd5307cad53963e2",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/densityfunction/op/IntervalSelectFunction.java",
+          "edits": "twins/net/minecraft/world/level/levelgen/densityfunction/op/IntervalSelectFunction.json",
+          "sha256": "680b58f102286dfd78497a12901278a34db5325ece32a34bed9d8a3b37db4308"
+        }
+      ]
+    },
+    "net/minecraft/world/level/levelgen/densityfunction/op/RangeChoiceFunction": {
+      "raw": "8f035bf67854f06e1cc7c5a68f4b89ca9fa922609699e70299dc698c547c952d",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/densityfunction/op/RangeChoiceFunction.java",
+          "edits": "twins/net/minecraft/world/level/levelgen/densityfunction/op/RangeChoiceFunction.json",
+          "sha256": "431817f157c6cb98eef57afc56006abc991aecb88d5f4b2091148978a4234144"
+        }
+      ]
+    },
+    "net/minecraft/world/level/levelgen/densityfunction/op/LerpFunction": {
+      "raw": "09275a53fec89a196e076073a37de5ff32a67876ebe9b36934d48e506a96dd44",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/densityfunction/op/LerpFunction.java",
+          "edits": "twins/net/minecraft/world/level/levelgen/densityfunction/op/LerpFunction.json",
+          "sha256": "4f3325ceef44c2d47f74342f0ecafe5d1d9da71a6fb5d3ac0fe350548cb052b8"
+        }
+      ]
+    },
+    "net/minecraft/world/level/levelgen/synth/NoiseStack": {
+      "raw": "c3490eb5ff4817fa611482b87c9240c1116bc0da12a3fd723a47aaf12cd3548d",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/synth/NoiseStack.java",
+          "edits": "twins/net/minecraft/world/level/levelgen/synth/NoiseStack.json",
+          "sha256": "9c91abdc763963c29655362117b31ba2ad9b55d130f510bb3e8f9c1063464b3c"
+        }
+      ]
+    },
+    "net/minecraft/world/level/levelgen/densityfunction/generator/NoiseFunction": {
+      "raw": "a026a4c209c9c579308d71bc6e959e1c37ecfe2352318039615f6059d08e733e",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/densityfunction/generator/NoiseFunction.java",
+          "edits": "twins/net/minecraft/world/level/levelgen/densityfunction/generator/NoiseFunction.json",
+          "sha256": "d8fe020a121a5f43616f0453db05d84a856ea5f59498bfadf31562cd7db0f1a5"
         }
       ]
     }

@@ -233,7 +233,7 @@ public final class WebGenLane implements Web263GenOffload.Handler {
 				}
 			}
 		}
-		byte[] job = WebGenCodec.bytes(buf);
+		Int8Array job = WebGenCodec.toInt8AndRelease(buf);
 		Pending p = new Pending(id, stage, context, step, cache, chunk, worker);
 		pending.put(id, p);
 		owed.put(id, worker);
@@ -494,6 +494,10 @@ public final class WebGenLane implements Web263GenOffload.Handler {
 
 		void post(final byte[] bytes) {
 			postBytes(handle, Int8Array.copyFromJavaArray(bytes));
+		}
+
+		void post(final Int8Array bytes) {
+			postBytes(handle, bytes);
 		}
 
 		void terminate() {

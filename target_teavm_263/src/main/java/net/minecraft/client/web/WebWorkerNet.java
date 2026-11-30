@@ -131,8 +131,18 @@ public final class WebWorkerNet {
 			}
 
 			@Override
+			public void send(final byte[] packet, final int offset, final int length) {
+				WebWorkerTransport.send(spawned, WebWorkerTransport.CH_PACKET, packet, offset, length);
+			}
+
+			@Override
 			public void sendBatch(final byte[] frame) {
 				WebWorkerTransport.send(spawned, WebWorkerTransport.CH_PACKET_BATCH, frame);
+			}
+
+			@Override
+			public void sendBatch(final byte[] frame, final int offset, final int length) {
+				WebWorkerTransport.send(spawned, WebWorkerTransport.CH_PACKET_BATCH, frame, offset, length);
 			}
 
 			@Override
@@ -211,8 +221,18 @@ public final class WebWorkerNet {
 			}
 
 			@Override
+			public void send(final byte[] packet, final int offset, final int length) {
+				WebWorkerTransport.selfSend(WebWorkerTransport.CH_PACKET, packet, offset, length);
+			}
+
+			@Override
 			public void sendBatch(final byte[] frame) {
 				WebWorkerTransport.selfSend(WebWorkerTransport.CH_PACKET_BATCH, frame);
+			}
+
+			@Override
+			public void sendBatch(final byte[] frame, final int offset, final int length) {
+				WebWorkerTransport.selfSend(WebWorkerTransport.CH_PACKET_BATCH, frame, offset, length);
 			}
 
 			@Override

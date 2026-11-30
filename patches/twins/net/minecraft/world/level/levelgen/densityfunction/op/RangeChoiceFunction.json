@@ -1,0 +1,105 @@
+[
+  {
+    "start": 2169,
+    "delete": 5,
+    "insert": "inVal"
+  },
+  {
+    "start": 2175,
+    "delete": 50,
+    "insert": ""
+  },
+  {
+    "start": 2283,
+    "delete": 5,
+    "insert": "outVal"
+  },
+  {
+    "start": 2292,
+    "delete": 66,
+    "insert": "\n         "
+  },
+  {
+    "start": 2447,
+    "delete": 4,
+    "insert": "inVal"
+  },
+  {
+    "start": 2453,
+    "delete": 4,
+    "insert": "outVal"
+  },
+  {
+    "start": 2459,
+    "delete": 25,
+    "insert": ""
+  },
+  {
+    "start": 4853,
+    "delete": 0,
+    "insert": [
+      {
+        "copy": 4088,
+        "length": 55
+      },
+      "\n         int size = outputBuffer.size();\n         if (size == 0) {\n            return;\n         }\n\n         float minInc = this.minInclusive;\n         float maxExc = this.maxExclusive;\n         boolean anyIn = false;\n         boolean anyOut = false;\n         for (int i = 0; i < size; i++) {\n            float v = outputBuffer.get(i);\n            if (v >= minInc && v < maxExc) {\n               anyIn = true;\n            } else {\n               anyOut = true;\n            }\n            if (anyIn && anyOut) {\n               break;\n            }\n         }\n\n         if (!anyOut) {\n            "
+    ]
+  },
+  {
+    "start": 4914,
+    "delete": 0,
+    "insert": [
+      "\n            return;\n         }\n         if (!anyIn) {\n            this.whenOutOfRange",
+      {
+        "copy": 4098,
+        "length": 45
+      },
+      "\n            return;\n         }"
+    ]
+  },
+  {
+    "start": 4950,
+    "delete": 11,
+    "insert": "inRangeBuffer"
+  },
+  {
+    "start": 5014,
+    "delete": 5,
+    "insert": "whenInRange"
+  },
+  {
+    "start": 5042,
+    "delete": 11,
+    "insert": "inRangeBuffer"
+  },
+  {
+    "start": 5282,
+    "delete": 13,
+    "insert": ""
+  },
+  {
+    "start": 5299,
+    "delete": 2,
+    "insert": ""
+  },
+  {
+    "start": 5342,
+    "delete": 11,
+    "insert": "outputBuffer"
+  },
+  {
+    "start": 5380,
+    "delete": 90,
+    "insert": ""
+  },
+  {
+    "start": 5489,
+    "delete": 0,
+    "insert": " input >= minInc && input < maxExc ? inRangeBuffer.get(i) :"
+  },
+  {
+    "start": 5519,
+    "delete": 20,
+    "insert": ""
+  }
+]

@@ -1,0 +1,182 @@
+[
+  {
+    "start": 4785,
+    "delete": 294,
+    "insert": ""
+  },
+  {
+    "start": 5294,
+    "delete": 21,
+    "insert": "int"
+  },
+  {
+    "start": 5316,
+    "delete": 7,
+    "insert": "size"
+  },
+  {
+    "start": 5326,
+    "delete": 3,
+    "insert": "outputBuffer.size();\n         if"
+  },
+  {
+    "start": 5330,
+    "delete": 20,
+    "insert": "(size == 0) {\n            return;\n         }\n\n         int nSamplers = "
+  },
+  {
+    "start": 5370,
+    "delete": 1,
+    "insert": ";\n         int singleIdx = -1;\n         long usedMask = 0L"
+  },
+  {
+    "start": 5389,
+    "delete": 0,
+    "insert": "[]"
+  },
+  {
+    "start": 5390,
+    "delete": 5,
+    "insert": "usedArr"
+  },
+  {
+    "start": 5398,
+    "delete": 34,
+    "insert": "null"
+  },
+  {
+    "start": 5433,
+    "delete": 56,
+    "insert": "\n         "
+  },
+  {
+    "start": 5509,
+    "delete": 0,
+    "insert": [
+      "size; i++) {\n            int idx",
+      {
+        "copy": 5826,
+        "length": 48
+      },
+      "\n            if (singleIdx == -1) {\n               singleIdx = idx;\n            } else if (singleIdx != idx) {\n               singleIdx = -2;\n            }\n            if (nSamplers <= 64) {\n               usedMask |= 1L << idx;\n            } else {\n               if (usedArr == null) {\n                  usedArr = new boolean[nSamplers];\n               }\n               usedArr[idx] = true",
+      {
+        "copy": 7211,
+        "length": 37
+      },
+      "if (singleIdx >= 0) {\n            "
+    ]
+  },
+  {
+    "start": 5522,
+    "delete": 0,
+    "insert": "[singleIdx]"
+  },
+  {
+    "start": 5523,
+    "delete": 6,
+    "insert": [
+      {
+        "copy": 5240,
+        "length": 44
+      },
+      "\n            return;\n         }\n\n         ",
+      {
+        "copy": 5294,
+        "length": 56
+      },
+      "nSamplers];\n         try {\n            for (int i = 0; i < nSamplers"
+    ]
+  },
+  {
+    "start": 5553,
+    "delete": 0,
+    "insert": "boolean needed = nSamplers <= 64 ? ((usedMask >>> i) & 1L) != 0L : usedArr[i];\n               if (needed) {\n                  "
+  },
+  {
+    "start": 5612,
+    "delete": 16,
+    "insert": "\n                  "
+  },
+  {
+    "start": 5648,
+    "delete": 16,
+    "insert": "\n                  "
+  },
+  {
+    "start": 5719,
+    "delete": 0,
+    "insert": "\n               }"
+  },
+  {
+    "start": 5767,
+    "delete": 13,
+    "insert": ""
+  },
+  {
+    "start": 5784,
+    "delete": 2,
+    "insert": ""
+  },
+  {
+    "start": 5955,
+    "delete": 37,
+    "insert": "         "
+  },
+  {
+    "start": 6016,
+    "delete": 534,
+    "insert": ""
+  },
+  {
+    "start": 6594,
+    "delete": 13,
+    "insert": "\n               "
+  },
+  {
+    "start": 6628,
+    "delete": 16,
+    "insert": "\n                  "
+  },
+  {
+    "start": 6659,
+    "delete": 0,
+    "insert": "\n               }"
+  },
+  {
+    "start": 7657,
+    "delete": 0,
+    "insert": [
+      "         int size = outputBuffer.size();\n         if (size == 0) {\n            return;\n         }\n\n         float threshold = this.threshold;\n         boolean anyBelow = false;\n         boolean anyAbove = false;\n         for (int i = 0; i < size; i++) {\n            if (outputBuffer.get(i) < threshold) {\n               anyBelow = true;\n            } else {\n               anyAbove = true;\n            }\n            if (anyBelow && anyAbove) {\n               break",
+      {
+        "copy": 7211,
+        "length": 37
+      },
+      "if (!anyBelow) {\n            this.ifAbove",
+      {
+        "copy": 7611,
+        "length": 45
+      },
+      "\n            return;\n         }\n         if (!anyAbove",
+      {
+        "copy": 7737,
+        "length": 51
+      },
+      "outputBuffer, volume);\n            return;\n         }\n"
+    ]
+  },
+  {
+    "start": 8009,
+    "delete": 13,
+    "insert": ""
+  },
+  {
+    "start": 8026,
+    "delete": 2,
+    "insert": ""
+  },
+  {
+    "start": 8136,
+    "delete": 5,
+    "insert": ""
+  }
+]

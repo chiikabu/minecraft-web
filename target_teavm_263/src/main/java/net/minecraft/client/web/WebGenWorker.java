@@ -107,10 +107,10 @@ public final class WebGenWorker {
 		WebSimdKernels.install();
 		log("gen worker " + workerIndex + " bootstrapped in " + (System.currentTimeMillis() - t) + "ms");
 		listen(data -> onMessage(data.copyToJavaArray()));
-		FriendlyByteBuf ready = WebGenCodec.buf();
+		FriendlyByteBuf ready = WebGenCodec.buf(16);
 		ready.writeByte(WebGenCodec.READY);
 		ready.writeVarInt(workerIndex);
-		reply(WebGenCodec.bytes(ready));
+		post(WebGenCodec.toInt8AndRelease(ready));
 	}
 
 	public static void fail(final Throwable e) {
@@ -332,7 +332,7 @@ public final class WebGenWorker {
 		if (d == null || d.declined != null) {
 			out.writeBoolean(false);
 			out.writeUtf(d == null ? "no INIT for " + dimension : d.declined);
-			reply(WebGenCodec.bytes(out));
+			post(WebGenCodec.toInt8AndRelease(out));
 			return;
 		}
 		try {
@@ -389,7 +389,7 @@ public final class WebGenWorker {
 			out.writeUtf(String.valueOf(e));
 			log("gen worker " + workerIndex + ": job " + id + " failed: " + e);
 		}
-		reply(WebGenCodec.bytes(out));
+		post(WebGenCodec.toInt8AndRelease(out));
 	}
 
 	private static final class Dimension {
@@ -420,10 +420,6 @@ public final class WebGenWorker {
 
 	@JSBody(params = {"onData"}, script = "self.onmessage = function(e) { onData(new Int8Array(e.data)); };")
 	private static native void listen(DataHandler onData);
-
-	private static void reply(final byte[] bytes) {
-		post(Int8Array.copyFromJavaArray(bytes));
-	}
 
 	@JSBody(params = {"dat"}, script = "self.postMessage(dat.buffer, [dat.buffer]);")
 	private static native void post(Int8Array dat);

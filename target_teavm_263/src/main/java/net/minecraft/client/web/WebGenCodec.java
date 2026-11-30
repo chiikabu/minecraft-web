@@ -59,6 +59,23 @@ final class WebGenCodec {
 		return out;
 	}
 
+	static org.teavm.jso.typedarrays.Int8Array toInt8AndRelease(final FriendlyByteBuf buf) {
+		try {
+			int len = buf.readableBytes();
+			if (len == 0) {
+				return org.teavm.jso.typedarrays.Int8Array.create(0);
+			}
+			if (buf.hasArray()) {
+				return WebWorkerTransport.copySliceToInt8(buf.array(), buf.arrayOffset() + buf.readerIndex(), len);
+			}
+			byte[] out = new byte[len];
+			buf.getBytes(buf.readerIndex(), out, 0, len);
+			return org.teavm.jso.typedarrays.Int8Array.copyFromJavaArray(out);
+		} finally {
+			buf.release();
+		}
+	}
+
 	static String registryFingerprint(final Registry<Biome> biomes) {
 		StringBuilder sb = new StringBuilder();
 		sb.append(BuiltInRegistries.BLOCK.size()).append(':').append(Block.BLOCK_STATE_REGISTRY.size()).append(':');

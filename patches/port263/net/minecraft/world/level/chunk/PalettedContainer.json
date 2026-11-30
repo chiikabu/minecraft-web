@@ -1,1 +1,235 @@
-[{"start":922,"delete":140,"insert":""},{"start":1736,"delete":0,"insert":"PalettedContainerRO."},{"start":2028,"delete":0,"insert":"PalettedContainerRO."},{"start":2378,"delete":0,"insert":"PalettedContainerRO."},{"start":2442,"delete":0,"insert":"PalettedContainerRO."},{"start":2568,"delete":0,"insert":"\n                     "},{"start":2577,"delete":0,"insert":"\n                     "},{"start":2596,"delete":0,"insert":"\n                     "},{"start":2607,"delete":0,"insert":"PalettedContainerRO."},{"start":2713,"delete":0,"insert":"PalettedContainerRO."},{"start":2776,"delete":0,"insert":"PalettedContainerRO."},{"start":2864,"delete":0,"insert":"PalettedContainerRO."},{"start":6090,"delete":0,"insert":["   public void unpackInto(final T[] out, final int[] scratch",{"copy":5969,"length":60},"data.storage.unpack(scratch);\n      Palette<T> palette = data.palette;\n      for (int i = 0, n = scratch.length; i < n; i++) {\n         out[i] = palette.valueFor(scratch[i]);\n      }\n   }\n\n"]},{"start":7177,"delete":0,"insert":"PalettedContainerRO."},{"start":9468,"delete":0,"insert":"PalettedContainerRO."},{"start":9546,"delete":0,"insert":"PalettedContainerRO."},{"start":9556,"delete":0,"insert":"<T>"},{"start":9557,"delete":5,"insert":"packed"},{"start":9688,"delete":0,"insert":"         if (currentPalette.getSize() == 1) {\n            Configuration singleConfiguration = strategy.getConfigurationForPaletteSize(1);\n            if (singleConfiguration.bitsInStorage() == 0) {\n               return new PalettedContainerRO.PackedData<>(List.of(currentPalette.valueFor(0)), Optional.empty(), 0);\n            }\n         }\n"},{"start":10400,"delete":5,"insert":"packed"},{"start":10412,"delete":0,"insert":"PalettedContainerRO."},{"start":10536,"delete":5,"insert":"packed"},{"start":10831,"delete":0,"insert":["      int oldSize = oldPalette.getSize();\n      if (oldSize > 0 && oldSize <= 256) {\n         int[] remap = new int[oldSize];\n         Arrays.fill(remap, -1);\n\n         ",{"copy":10895,"length":53},"\n            int id = buffer[index];\n            int mapped;\n            if (id >= 0 && id < oldSize) {\n               mapped = remap[id];\n               if (mapped < 0) {\n                  mapped",{"copy":11069,"length":59},"\n                  remap[id] = mapped;\n               }\n            } else {\n               mapped = newPalette.idFor(oldPalette.valueFor(id), dummyResizer);\n            }\n\n            buffer[index] = mapped;\n         }\n\n         return buffer;\n      }\n\n"]}]
+[
+  {
+    "start": 922,
+    "delete": 140,
+    "insert": ""
+  },
+  {
+    "start": 1736,
+    "delete": 0,
+    "insert": "PalettedContainerRO."
+  },
+  {
+    "start": 2028,
+    "delete": 0,
+    "insert": "PalettedContainerRO."
+  },
+  {
+    "start": 2378,
+    "delete": 0,
+    "insert": "PalettedContainerRO."
+  },
+  {
+    "start": 2442,
+    "delete": 0,
+    "insert": "PalettedContainerRO."
+  },
+  {
+    "start": 2568,
+    "delete": 0,
+    "insert": "\n                     "
+  },
+  {
+    "start": 2577,
+    "delete": 0,
+    "insert": "\n                     "
+  },
+  {
+    "start": 2596,
+    "delete": 0,
+    "insert": "\n                     "
+  },
+  {
+    "start": 2607,
+    "delete": 0,
+    "insert": "PalettedContainerRO."
+  },
+  {
+    "start": 2713,
+    "delete": 0,
+    "insert": "PalettedContainerRO."
+  },
+  {
+    "start": 2776,
+    "delete": 0,
+    "insert": "PalettedContainerRO."
+  },
+  {
+    "start": 2864,
+    "delete": 0,
+    "insert": "PalettedContainerRO."
+  },
+  {
+    "start": 6090,
+    "delete": 0,
+    "insert": [
+      "   public void unpackInto(final T[] out, final int[] scratch",
+      {
+        "copy": 5969,
+        "length": 60
+      },
+      "data.storage.unpack(scratch);\n      Palette<T> palette = data.palette;\n      for (int i = 0, n = scratch.length; i < n; i++) {\n         out[i] = palette.valueFor(scratch[i]);\n      }\n   }\n\n"
+    ]
+  },
+  {
+    "start": 7177,
+    "delete": 0,
+    "insert": "PalettedContainerRO."
+  },
+  {
+    "start": 9468,
+    "delete": 0,
+    "insert": "PalettedContainerRO."
+  },
+  {
+    "start": 9546,
+    "delete": 0,
+    "insert": "PalettedContainerRO."
+  },
+  {
+    "start": 9556,
+    "delete": 0,
+    "insert": "<T>"
+  },
+  {
+    "start": 9557,
+    "delete": 5,
+    "insert": "packed"
+  },
+  {
+    "start": 9688,
+    "delete": 0,
+    "insert": "         if (currentPalette.getSize() == 1) {\n            Configuration singleConfiguration = strategy.getConfigurationForPaletteSize(1);\n            if (singleConfiguration.bitsInStorage() == 0) {\n               return new PalettedContainerRO.PackedData<>(List.of(currentPalette.valueFor(0)), Optional.empty(), 0);\n            }\n         }\n"
+  },
+  {
+    "start": 10400,
+    "delete": 5,
+    "insert": "packed"
+  },
+  {
+    "start": 10412,
+    "delete": 0,
+    "insert": "PalettedContainerRO."
+  },
+  {
+    "start": 10536,
+    "delete": 5,
+    "insert": "packed"
+  },
+  {
+    "start": 10831,
+    "delete": 0,
+    "insert": [
+      "      int oldSize = oldPalette.getSize();\n      if (oldSize > 0 && oldSize <= 256) {\n         int[] remap = new int[oldSize];\n         Arrays.fill(remap, -1);\n\n         ",
+      {
+        "copy": 10895,
+        "length": 53
+      },
+      "\n            int id = buffer[index];\n            int mapped;\n            if (id >= 0 && id < oldSize) {\n               mapped = remap[id];\n               if (mapped < 0) {\n                  mapped",
+      {
+        "copy": 11069,
+        "length": 59
+      },
+      "\n                  remap[id] = mapped;\n               }\n            } else {\n               mapped = newPalette.idFor(oldPalette.valueFor(id), dummyResizer);\n            }\n\n            buffer[index] = mapped;\n         }\n\n         return buffer;\n      }\n\n"
+    ]
+  },
+  {
+    "start": 12114,
+    "delete": 2,
+    "insert": "Palette<T>"
+  },
+  {
+    "start": 12117,
+    "delete": 1,
+    "insert": "palette = "
+  },
+  {
+    "start": 12135,
+    "delete": 0,
+    "insert": ";\n      int paletteSize = palette"
+  },
+  {
+    "start": 12145,
+    "delete": 0,
+    "insert": ";\n      if (paletteSize"
+  },
+  {
+    "start": 12177,
+    "delete": 10,
+    "insert": ""
+  },
+  {
+    "start": 12237,
+    "delete": 0,
+    "insert": [
+      "\n      } else if (paletteSize > 0 && paletteSize <= 1024) {\n         int[] counts = new int[paletteSize];\n         BitStorage s",
+      {
+        "copy": 9604,
+        "length": 37
+      },
+      "int size = storage.getSize();\n         for (int i = 0; i < size; i++) {\n            counts[storage.get(i)]++;\n         }\n         for (int i = 0; i < paletteSize; i++) {\n            int c = counts[i];\n            if (c != 0) {\n               output.accept(palette.valueFor(i), c);\n            }\n         }"
+    ]
+  },
+  {
+    "start": 12449,
+    "delete": 10,
+    "insert": ""
+  },
+  {
+    "start": 12922,
+    "delete": 1,
+    "insert": "nt"
+  },
+  {
+    "start": 12924,
+    "delete": 1,
+    "insert": "oldSize = "
+  },
+  {
+    "start": 12945,
+    "delete": 0,
+    "insert": ";\n         if (oldSize"
+  },
+  {
+    "start": 13072,
+    "delete": 0,
+    "insert": [
+      "         } else if (oldSize > 0 && oldSize <= 256) {\n            int[] remap = new int[oldSize];\n            Arrays.fill(remap, -1);\n            int n = oldStorage.getSize();",
+      {
+        "copy": 13150,
+        "length": 33
+      },
+      "n",
+      {
+        "copy": 13203,
+        "length": 70
+      },
+      "int newId = remap[oldId];\n               if (newId < 0) {",
+      {
+        "copy": 13354,
+        "length": 46
+      },
+      "oldPalette.valueFor(oldId)",
+      {
+        "copy": 13405,
+        "length": 35
+      },
+      "remap[oldId] = newId;\n               }\n               ",
+      {
+        "copy": 13492,
+        "length": 41
+      },
+      "\n"
+    ]
+  },
+  {
+    "start": 13150,
+    "delete": 0,
+    "insert": "            int n = oldStorage.getSize();\n"
+  },
+  {
+    "start": 13183,
+    "delete": 20,
+    "insert": "n"
+  }
+]

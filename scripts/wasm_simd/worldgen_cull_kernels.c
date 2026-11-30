@@ -2571,6 +2571,508 @@ void simd_smeared_perlin_add_to_volume(
     );
 }
 
+static inline k_v128_t mc_wrap_f64x2(k_v128_t v) {
+    k_v128_t half = k_f64x2_splat(MC_HALF_ROUND_OFF);
+    k_v128_t negHalf = k_f64x2_splat(-MC_HALF_ROUND_OFF);
+    k_v128_t outOfRange = k_v128_or(k_f64x2_lt(v, negHalf), k_f64x2_ge(v, half));
+    if (!k_v128_any_true(outOfRange)) return v;
+    k_v128_t q = k_f64x2_add(k_f64x2_mul(v, k_f64x2_splat(MC_INV_ROUND_OFF)), k_f64x2_splat(0.5));
+    k_v128_t wrapped = k_f64x2_sub(v, k_f64x2_mul(k_f64x2_floor(q), k_f64x2_splat(MC_ROUND_OFF)));
+    return k_v128_bitselect(wrapped, v, outOfRange);
+}
+
+static inline int mc_need_wrap_range_freq(int32_t minB, int32_t stepB, int32_t n, double scale, double freq) {
+    int64_t endB = (int64_t)minB + (int64_t)(n - 1) * (int64_t)stepB;
+    if (endB < (int64_t)INT32_MIN || endB > (int64_t)INT32_MAX) return 1;
+    double v0 = ((double)minB * scale) * freq;
+    double v1 = ((double)(int32_t)endB * scale) * freq;
+    if (!(v0 >= -MC_HALF_ROUND_OFF && v0 < MC_HALF_ROUND_OFF)) return 1;
+    if (!(v1 >= -MC_HALF_ROUND_OFF && v1 < MC_HALF_ROUND_OFF)) return 1;
+    return 0;
+}
+
+/* ============================================================================
+ * KERNEL 13: simd_perlin_shifted_xz_volume
+ * Exact MC 26.3 NoiseFunction.ShiftedXzSampler + NoiseStack.Perlin / PerlinNoise
+ *   noiseX = (blockX * xzScale + shiftX[i]) * freq
+ *   noiseY = (blockY * yScale) * freq
+ *   noiseZ = (blockZ * xzScale + shiftZ[i]) * freq
+ * Fast paths:
+ *   - ny == 1: 4-wide f32x4 along X with hoisted Y
+ *   - ny > 1 with column-constant shiftX/shiftZ (100% of ShiftA/ShiftB climate
+ *     noise): hoisted XZ + Y-cell gradient caching + 4-wide f32x4 along Y
+ *   - ny > 1 with Y-varying shiftX/shiftZ: general 4-wide f32x4 along Y
+ * ============================================================================ */
+KERNEL_EXPORT(simd_perlin_shifted_xz_volume)
+void simd_perlin_shifted_xz_volume(
+    const uint8_t *perm,
+    double offsetX, double offsetY, double offsetZ,
+    int32_t minX, int32_t minY, int32_t minZ,
+    int32_t stepX, int32_t stepY, int32_t stepZ,
+    int32_t nx, int32_t ny, int32_t nz,
+    double xzScale, double yScale, double freq,
+    float amplitude,
+    const float *shiftX,
+    const float *shiftZ,
+    float *out,
+    int32_t accumulate
+) {
+    if (nx <= 0 || ny <= 0 || nz <= 0) return;
+
+    const k_v128_t v_one_f = k_f32x4_splat(1.0f);
+    const k_v128_t v_amp   = k_f32x4_splat(amplitude);
+    const k_v128_t v_xzS   = k_f64x2_splat(xzScale);
+    const k_v128_t v_yS    = k_f64x2_splat(yScale);
+    const k_v128_t v_freq  = k_f64x2_splat(freq);
+    const k_v128_t v_xo    = k_f64x2_splat(offsetX);
+    const k_v128_t v_yo    = k_f64x2_splat(offsetY);
+    const k_v128_t v_zo    = k_f64x2_splat(offsetZ);
+
+    if (ny == 1) {
+        double sy = mc_wrap_f64(((double)minY * yScale) * freq) + offsetY;
+        int32_t floorY = mc_floor_f64_i32(sy);
+        float ry = (float)(sy - (double)floorY);
+        float ry1 = ry - 1.0f;
+        float alphaY = mc_smoothstep_f32(ry);
+        uint32_t uy0 = (uint32_t)floorY;
+        uint32_t uy1 = uy0 + 1u;
+        k_v128_t v_ry = k_f32x4_splat(ry);
+        k_v128_t v_ry1 = k_f32x4_splat(ry1);
+        k_v128_t v_alphaY = k_f32x4_splat(alphaY);
+
+        for (int32_t iz = 0; iz < nz; iz++) {
+            double baseZ = (double)(minZ + iz * stepZ) * xzScale;
+            k_v128_t v_baseZ = k_f64x2_splat(baseZ);
+            const float *sxRow = shiftX + iz * nx;
+            const float *szRow = shiftZ + iz * nx;
+            float *row = out + iz * nx;
+            int32_t ix = 0;
+
+            for (; ix + 4 <= nx; ix += 4) {
+                int32_t bx0 = minX + (ix + 0) * stepX;
+                int32_t bx1 = minX + (ix + 1) * stepX;
+                int32_t bx2 = minX + (ix + 2) * stepX;
+                int32_t bx3 = minX + (ix + 3) * stepX;
+                k_v128_t vsx = k_v128_load_u(sxRow + ix);
+                k_v128_t vsz = k_v128_load_u(szRow + ix);
+
+                k_v128_t x01 = k_f64x2_add(mc_wrap_f64x2(k_f64x2_mul(
+                    k_f64x2_add(k_f64x2_mul(k_f64x2_convert_i32_pair(bx0, bx1), v_xzS), k_f64x2_promote_low_f32x4(vsx)),
+                    v_freq)), v_xo);
+                k_v128_t x23 = k_f64x2_add(mc_wrap_f64x2(k_f64x2_mul(
+                    k_f64x2_add(k_f64x2_mul(k_f64x2_convert_i32_pair(bx2, bx3), v_xzS), k_f64x2_promote_high_f32x4(vsx)),
+                    v_freq)), v_xo);
+                k_v128_t z01 = k_f64x2_add(mc_wrap_f64x2(k_f64x2_mul(
+                    k_f64x2_add(v_baseZ, k_f64x2_promote_low_f32x4(vsz)), v_freq)), v_zo);
+                k_v128_t z23 = k_f64x2_add(mc_wrap_f64x2(k_f64x2_mul(
+                    k_f64x2_add(v_baseZ, k_f64x2_promote_high_f32x4(vsz)), v_freq)), v_zo);
+
+                k_v128_t fx01 = k_f64x2_floor(x01), fx23 = k_f64x2_floor(x23);
+                k_v128_t fz01 = k_f64x2_floor(z01), fz23 = k_f64x2_floor(z23);
+                int32_t ifx0 = (int32_t)k_f64x2_lane0(fx01), ifx1 = (int32_t)k_f64x2_lane1(fx01);
+                int32_t ifx2 = (int32_t)k_f64x2_lane0(fx23), ifx3 = (int32_t)k_f64x2_lane1(fx23);
+                uint32_t uz0_0 = (uint32_t)(int32_t)k_f64x2_lane0(fz01), uz0_1 = (uint32_t)(int32_t)k_f64x2_lane1(fz01);
+                uint32_t uz0_2 = (uint32_t)(int32_t)k_f64x2_lane0(fz23), uz0_3 = (uint32_t)(int32_t)k_f64x2_lane1(fz23);
+
+                k_v128_t v_rx = k_f32x4_demote_pair(k_f64x2_sub(x01, fx01), k_f64x2_sub(x23, fx23));
+                k_v128_t v_rz = k_f32x4_demote_pair(k_f64x2_sub(z01, fz01), k_f64x2_sub(z23, fz23));
+                k_v128_t v_rx1 = k_f32x4_sub(v_rx, v_one_f);
+                k_v128_t v_rz1 = k_f32x4_sub(v_rz, v_one_f);
+                k_v128_t v_alphaX = mc_smoothstep_f32x4(v_rx);
+                k_v128_t v_alphaZ = mc_smoothstep_f32x4(v_rz);
+
+                uint32_t p0_0 = perm[(uint32_t)ifx0 & 255u], p1_0 = perm[(uint32_t)(ifx0 + 1) & 255u];
+                uint32_t p0_1 = perm[(uint32_t)ifx1 & 255u], p1_1 = perm[(uint32_t)(ifx1 + 1) & 255u];
+                uint32_t p0_2 = perm[(uint32_t)ifx2 & 255u], p1_2 = perm[(uint32_t)(ifx2 + 1) & 255u];
+                uint32_t p0_3 = perm[(uint32_t)ifx3 & 255u], p1_3 = perm[(uint32_t)(ifx3 + 1) & 255u];
+
+                uint32_t xy00_0 = perm[(p0_0 + uy0) & 255u], xy01_0 = perm[(p0_0 + uy1) & 255u];
+                uint32_t xy10_0 = perm[(p1_0 + uy0) & 255u], xy11_0 = perm[(p1_0 + uy1) & 255u];
+                uint32_t xy00_1 = perm[(p0_1 + uy0) & 255u], xy01_1 = perm[(p0_1 + uy1) & 255u];
+                uint32_t xy10_1 = perm[(p1_1 + uy0) & 255u], xy11_1 = perm[(p1_1 + uy1) & 255u];
+                uint32_t xy00_2 = perm[(p0_2 + uy0) & 255u], xy01_2 = perm[(p0_2 + uy1) & 255u];
+                uint32_t xy10_2 = perm[(p1_2 + uy0) & 255u], xy11_2 = perm[(p1_2 + uy1) & 255u];
+                uint32_t xy00_3 = perm[(p0_3 + uy0) & 255u], xy01_3 = perm[(p0_3 + uy1) & 255u];
+                uint32_t xy10_3 = perm[(p1_3 + uy0) & 255u], xy11_3 = perm[(p1_3 + uy1) & 255u];
+
+                k_v128_t c000 = mc_grad_dot_xz_plus_y_f32x4(
+                    perm[(xy00_0 + uz0_0) & 255u], perm[(xy00_1 + uz0_1) & 255u],
+                    perm[(xy00_2 + uz0_2) & 255u], perm[(xy00_3 + uz0_3) & 255u], v_rx, v_ry, v_rz);
+                k_v128_t c100 = mc_grad_dot_xz_plus_y_f32x4(
+                    perm[(xy10_0 + uz0_0) & 255u], perm[(xy10_1 + uz0_1) & 255u],
+                    perm[(xy10_2 + uz0_2) & 255u], perm[(xy10_3 + uz0_3) & 255u], v_rx1, v_ry, v_rz);
+                k_v128_t c010 = mc_grad_dot_xz_plus_y_f32x4(
+                    perm[(xy01_0 + uz0_0) & 255u], perm[(xy01_1 + uz0_1) & 255u],
+                    perm[(xy01_2 + uz0_2) & 255u], perm[(xy01_3 + uz0_3) & 255u], v_rx, v_ry1, v_rz);
+                k_v128_t c110 = mc_grad_dot_xz_plus_y_f32x4(
+                    perm[(xy11_0 + uz0_0) & 255u], perm[(xy11_1 + uz0_1) & 255u],
+                    perm[(xy11_2 + uz0_2) & 255u], perm[(xy11_3 + uz0_3) & 255u], v_rx1, v_ry1, v_rz);
+                k_v128_t c001 = mc_grad_dot_xz_plus_y_f32x4(
+                    perm[(xy00_0 + uz0_0 + 1u) & 255u], perm[(xy00_1 + uz0_1 + 1u) & 255u],
+                    perm[(xy00_2 + uz0_2 + 1u) & 255u], perm[(xy00_3 + uz0_3 + 1u) & 255u], v_rx, v_ry, v_rz1);
+                k_v128_t c101 = mc_grad_dot_xz_plus_y_f32x4(
+                    perm[(xy10_0 + uz0_0 + 1u) & 255u], perm[(xy10_1 + uz0_1 + 1u) & 255u],
+                    perm[(xy10_2 + uz0_2 + 1u) & 255u], perm[(xy10_3 + uz0_3 + 1u) & 255u], v_rx1, v_ry, v_rz1);
+                k_v128_t c011 = mc_grad_dot_xz_plus_y_f32x4(
+                    perm[(xy01_0 + uz0_0 + 1u) & 255u], perm[(xy01_1 + uz0_1 + 1u) & 255u],
+                    perm[(xy01_2 + uz0_2 + 1u) & 255u], perm[(xy01_3 + uz0_3 + 1u) & 255u], v_rx, v_ry1, v_rz1);
+                k_v128_t c111 = mc_grad_dot_xz_plus_y_f32x4(
+                    perm[(xy11_0 + uz0_0 + 1u) & 255u], perm[(xy11_1 + uz0_1 + 1u) & 255u],
+                    perm[(xy11_2 + uz0_2 + 1u) & 255u], perm[(xy11_3 + uz0_3 + 1u) & 255u], v_rx1, v_ry1, v_rz1);
+
+                k_v128_t val = k_f32x4_mul(v_amp, mc_lerp3_f32x4(
+                    v_alphaX, v_alphaY, v_alphaZ, c000, c100, c010, c110, c001, c101, c011, c111));
+                if (accumulate) {
+                    k_v128_store(row + ix, k_f32x4_add(k_v128_load(row + ix), val));
+                } else {
+                    k_v128_store(row + ix, val);
+                }
+            }
+            for (; ix < nx; ix++) {
+                double sx = mc_wrap_f64(((double)(minX + ix * stepX) * xzScale + (double)sxRow[ix]) * freq) + offsetX;
+                double sz = mc_wrap_f64((baseZ + (double)szRow[ix]) * freq) + offsetZ;
+                int32_t floorX = mc_floor_f64_i32(sx);
+                int32_t floorZ = mc_floor_f64_i32(sz);
+                float rx = (float)(sx - (double)floorX), rx1 = rx - 1.0f;
+                float rz = (float)(sz - (double)floorZ), rz1 = rz - 1.0f;
+                float alphaX = mc_smoothstep_f32(rx);
+                float alphaZ = mc_smoothstep_f32(rz);
+                uint32_t px0 = perm[(uint32_t)floorX & 255u], px1 = perm[(uint32_t)(floorX + 1) & 255u];
+                uint32_t xy00 = perm[(px0 + uy0) & 255u], xy01 = perm[(px0 + uy1) & 255u];
+                uint32_t xy10 = perm[(px1 + uy0) & 255u], xy11 = perm[(px1 + uy1) & 255u];
+                uint32_t uz0 = (uint32_t)floorZ, uz1 = uz0 + 1u;
+                float d000xz, g000y, d100xz, g100y, d010xz, g010y, d110xz, g110y;
+                float d001xz, g001y, d101xz, g101y, d011xz, g011y, d111xz, g111y;
+                mc_grad_xz_y(perm[(xy00 + uz0) & 255u], rx,  rz,  &d000xz, &g000y);
+                mc_grad_xz_y(perm[(xy10 + uz0) & 255u], rx1, rz,  &d100xz, &g100y);
+                mc_grad_xz_y(perm[(xy01 + uz0) & 255u], rx,  rz,  &d010xz, &g010y);
+                mc_grad_xz_y(perm[(xy11 + uz0) & 255u], rx1, rz,  &d110xz, &g110y);
+                mc_grad_xz_y(perm[(xy00 + uz1) & 255u], rx,  rz1, &d001xz, &g001y);
+                mc_grad_xz_y(perm[(xy10 + uz1) & 255u], rx1, rz1, &d101xz, &g101y);
+                mc_grad_xz_y(perm[(xy01 + uz1) & 255u], rx,  rz1, &d011xz, &g011y);
+                mc_grad_xz_y(perm[(xy11 + uz1) & 255u], rx1, rz1, &d111xz, &g111y);
+                float val = amplitude * mc_lerp3_f32(
+                    alphaX, alphaY, alphaZ,
+                    d000xz + g000y * ry,  d100xz + g100y * ry,
+                    d010xz + g010y * ry1, d110xz + g110y * ry1,
+                    d001xz + g001y * ry,  d101xz + g101y * ry,
+                    d011xz + g011y * ry1, d111xz + g111y * ry1);
+                if (accumulate) row[ix] += val;
+                else row[ix] = val;
+            }
+        }
+        return;
+    }
+
+    const int needWrapY = mc_need_wrap_range_freq(minY, stepY, ny, yScale, freq);
+
+    for (int32_t iz = 0; iz < nz; iz++) {
+        double baseZ = (double)(minZ + iz * stepZ) * xzScale;
+        k_v128_t v_baseZ = k_f64x2_splat(baseZ);
+
+        for (int32_t ix = 0; ix < nx; ix++) {
+            double baseX = (double)(minX + ix * stepX) * xzScale;
+            int32_t colOff = (iz * nx + ix) * ny;
+            const float *sxCol = shiftX + colOff;
+            const float *szCol = shiftZ + colOff;
+            float *col = out + colOff;
+
+            float sx0 = sxCol[0], sz0 = szCol[0];
+            int constShift = 1;
+            for (int32_t k = 1; k < ny; k++) {
+                if (sxCol[k] != sx0 || szCol[k] != sz0) {
+                    constShift = 0;
+                    break;
+                }
+            }
+
+            if (constShift) {
+                double sx = mc_wrap_f64((baseX + (double)sx0) * freq) + offsetX;
+                double sz = mc_wrap_f64((baseZ + (double)sz0) * freq) + offsetZ;
+                int32_t floorX = mc_floor_f64_i32(sx);
+                int32_t floorZ = mc_floor_f64_i32(sz);
+                float rx = (float)(sx - (double)floorX), rx1 = rx - 1.0f;
+                float rz = (float)(sz - (double)floorZ), rz1 = rz - 1.0f;
+                float alphaX = mc_smoothstep_f32(rx);
+                float alphaZ = mc_smoothstep_f32(rz);
+                k_v128_t v_rx = k_f32x4_splat(rx), v_rx1 = k_f32x4_splat(rx1);
+                k_v128_t v_rz = k_f32x4_splat(rz), v_rz1 = k_f32x4_splat(rz1);
+                k_v128_t v_alphaX = k_f32x4_splat(alphaX);
+                k_v128_t v_alphaZ = k_f32x4_splat(alphaZ);
+                uint32_t px0 = perm[(uint32_t)floorX & 255u];
+                uint32_t px1 = perm[(uint32_t)(floorX + 1) & 255u];
+                uint32_t uz0 = (uint32_t)floorZ, uz1 = uz0 + 1u;
+
+                float d000xz = 0.0f, d100xz = 0.0f, d010xz = 0.0f, d110xz = 0.0f;
+                float d001xz = 0.0f, d101xz = 0.0f, d011xz = 0.0f, d111xz = 0.0f;
+                float g000y = 0.0f, g100y = 0.0f, g010y = 0.0f, g110y = 0.0f;
+                float g001y = 0.0f, g101y = 0.0f, g011y = 0.0f, g111y = 0.0f;
+                k_v128_t vd000xz = v_one_f, vd100xz = v_one_f, vd010xz = v_one_f, vd110xz = v_one_f;
+                k_v128_t vd001xz = v_one_f, vd101xz = v_one_f, vd011xz = v_one_f, vd111xz = v_one_f;
+                k_v128_t vg000y  = v_one_f, vg100y  = v_one_f, vg010y  = v_one_f, vg110y  = v_one_f;
+                k_v128_t vg001y  = v_one_f, vg101y  = v_one_f, vg011y  = v_one_f, vg111y  = v_one_f;
+                int hasCell = 0, lastFloorY = 0;
+                int hasSplat = 0, lastSplatFloorY = 0;
+
+                int32_t iy = 0;
+                for (; iy + 4 <= ny; iy += 4) {
+                    int32_t by0 = minY + (iy + 0) * stepY;
+                    int32_t by1 = minY + (iy + 1) * stepY;
+                    int32_t by2 = minY + (iy + 2) * stepY;
+                    int32_t by3 = minY + (iy + 3) * stepY;
+
+                    k_v128_t y01 = k_f64x2_mul(k_f64x2_mul(k_f64x2_convert_i32_pair(by0, by1), v_yS), v_freq);
+                    k_v128_t y23 = k_f64x2_mul(k_f64x2_mul(k_f64x2_convert_i32_pair(by2, by3), v_yS), v_freq);
+                    if (needWrapY) {
+                        y01 = mc_wrap_f64x2(y01);
+                        y23 = mc_wrap_f64x2(y23);
+                    }
+                    y01 = k_f64x2_add(y01, v_yo);
+                    y23 = k_f64x2_add(y23, v_yo);
+                    k_v128_t f01 = k_f64x2_floor(y01);
+                    k_v128_t f23 = k_f64x2_floor(y23);
+                    int32_t fy0 = (int32_t)k_f64x2_lane0(f01), fy1 = (int32_t)k_f64x2_lane1(f01);
+                    int32_t fy2 = (int32_t)k_f64x2_lane0(f23), fy3 = (int32_t)k_f64x2_lane1(f23);
+                    k_v128_t v_ry = k_f32x4_demote_pair(k_f64x2_sub(y01, f01), k_f64x2_sub(y23, f23));
+                    k_v128_t v_ry1 = k_f32x4_sub(v_ry, v_one_f);
+                    k_v128_t v_alphaY = mc_smoothstep_f32x4(v_ry);
+
+                    k_v128_t c000, c100, c010, c110, c001, c101, c011, c111;
+                    if (fy0 == fy1 && fy0 == fy2 && fy0 == fy3) {
+                        if (!hasCell || lastFloorY != fy0) {
+                            uint32_t _uy0 = (uint32_t)fy0, _uy1 = _uy0 + 1u;
+                            uint32_t _xy00 = perm[(px0 + _uy0) & 255u], _xy01 = perm[(px0 + _uy1) & 255u];
+                            uint32_t _xy10 = perm[(px1 + _uy0) & 255u], _xy11 = perm[(px1 + _uy1) & 255u];
+                            mc_grad_xz_y(perm[(_xy00 + uz0) & 255u], rx,  rz,  &d000xz, &g000y);
+                            mc_grad_xz_y(perm[(_xy10 + uz0) & 255u], rx1, rz,  &d100xz, &g100y);
+                            mc_grad_xz_y(perm[(_xy01 + uz0) & 255u], rx,  rz,  &d010xz, &g010y);
+                            mc_grad_xz_y(perm[(_xy11 + uz0) & 255u], rx1, rz,  &d110xz, &g110y);
+                            mc_grad_xz_y(perm[(_xy00 + uz1) & 255u], rx,  rz1, &d001xz, &g001y);
+                            mc_grad_xz_y(perm[(_xy10 + uz1) & 255u], rx1, rz1, &d101xz, &g101y);
+                            mc_grad_xz_y(perm[(_xy01 + uz1) & 255u], rx,  rz1, &d011xz, &g011y);
+                            mc_grad_xz_y(perm[(_xy11 + uz1) & 255u], rx1, rz1, &d111xz, &g111y);
+                            lastFloorY = fy0; hasCell = 1;
+                        }
+                        if (!hasSplat || lastSplatFloorY != fy0) {
+                            vd000xz = k_f32x4_splat(d000xz); vg000y = k_f32x4_splat(g000y);
+                            vd100xz = k_f32x4_splat(d100xz); vg100y = k_f32x4_splat(g100y);
+                            vd010xz = k_f32x4_splat(d010xz); vg010y = k_f32x4_splat(g010y);
+                            vd110xz = k_f32x4_splat(d110xz); vg110y = k_f32x4_splat(g110y);
+                            vd001xz = k_f32x4_splat(d001xz); vg001y = k_f32x4_splat(g001y);
+                            vd101xz = k_f32x4_splat(d101xz); vg101y = k_f32x4_splat(g101y);
+                            vd011xz = k_f32x4_splat(d011xz); vg011y = k_f32x4_splat(g011y);
+                            vd111xz = k_f32x4_splat(d111xz); vg111y = k_f32x4_splat(g111y);
+                            lastSplatFloorY = fy0; hasSplat = 1;
+                        }
+                        c000 = k_f32x4_add(vd000xz, k_f32x4_mul(vg000y, v_ry));
+                        c100 = k_f32x4_add(vd100xz, k_f32x4_mul(vg100y, v_ry));
+                        c010 = k_f32x4_add(vd010xz, k_f32x4_mul(vg010y, v_ry1));
+                        c110 = k_f32x4_add(vd110xz, k_f32x4_mul(vg110y, v_ry1));
+                        c001 = k_f32x4_add(vd001xz, k_f32x4_mul(vg001y, v_ry));
+                        c101 = k_f32x4_add(vd101xz, k_f32x4_mul(vg101y, v_ry));
+                        c011 = k_f32x4_add(vd011xz, k_f32x4_mul(vg011y, v_ry1));
+                        c111 = k_f32x4_add(vd111xz, k_f32x4_mul(vg111y, v_ry1));
+                    } else {
+                        uint32_t u0 = (uint32_t)fy0, u1 = (uint32_t)fy1;
+                        uint32_t u2 = (uint32_t)fy2, u3 = (uint32_t)fy3;
+                        uint32_t xy00_0 = perm[(px0 + u0) & 255u], xy01_0 = perm[(px0 + u0 + 1u) & 255u];
+                        uint32_t xy10_0 = perm[(px1 + u0) & 255u], xy11_0 = perm[(px1 + u0 + 1u) & 255u];
+                        uint32_t xy00_1 = perm[(px0 + u1) & 255u], xy01_1 = perm[(px0 + u1 + 1u) & 255u];
+                        uint32_t xy10_1 = perm[(px1 + u1) & 255u], xy11_1 = perm[(px1 + u1 + 1u) & 255u];
+                        uint32_t xy00_2 = perm[(px0 + u2) & 255u], xy01_2 = perm[(px0 + u2 + 1u) & 255u];
+                        uint32_t xy10_2 = perm[(px1 + u2) & 255u], xy11_2 = perm[(px1 + u2 + 1u) & 255u];
+                        uint32_t xy00_3 = perm[(px0 + u3) & 255u], xy01_3 = perm[(px0 + u3 + 1u) & 255u];
+                        uint32_t xy10_3 = perm[(px1 + u3) & 255u], xy11_3 = perm[(px1 + u3 + 1u) & 255u];
+                        c000 = mc_grad_dot_xz_plus_y_f32x4(
+                            perm[(xy00_0 + uz0) & 255u], perm[(xy00_1 + uz0) & 255u],
+                            perm[(xy00_2 + uz0) & 255u], perm[(xy00_3 + uz0) & 255u], v_rx, v_ry, v_rz);
+                        c100 = mc_grad_dot_xz_plus_y_f32x4(
+                            perm[(xy10_0 + uz0) & 255u], perm[(xy10_1 + uz0) & 255u],
+                            perm[(xy10_2 + uz0) & 255u], perm[(xy10_3 + uz0) & 255u], v_rx1, v_ry, v_rz);
+                        c010 = mc_grad_dot_xz_plus_y_f32x4(
+                            perm[(xy01_0 + uz0) & 255u], perm[(xy01_1 + uz0) & 255u],
+                            perm[(xy01_2 + uz0) & 255u], perm[(xy01_3 + uz0) & 255u], v_rx, v_ry1, v_rz);
+                        c110 = mc_grad_dot_xz_plus_y_f32x4(
+                            perm[(xy11_0 + uz0) & 255u], perm[(xy11_1 + uz0) & 255u],
+                            perm[(xy11_2 + uz0) & 255u], perm[(xy11_3 + uz0) & 255u], v_rx1, v_ry1, v_rz);
+                        c001 = mc_grad_dot_xz_plus_y_f32x4(
+                            perm[(xy00_0 + uz1) & 255u], perm[(xy00_1 + uz1) & 255u],
+                            perm[(xy00_2 + uz1) & 255u], perm[(xy00_3 + uz1) & 255u], v_rx, v_ry, v_rz1);
+                        c101 = mc_grad_dot_xz_plus_y_f32x4(
+                            perm[(xy10_0 + uz1) & 255u], perm[(xy10_1 + uz1) & 255u],
+                            perm[(xy10_2 + uz1) & 255u], perm[(xy10_3 + uz1) & 255u], v_rx1, v_ry, v_rz1);
+                        c011 = mc_grad_dot_xz_plus_y_f32x4(
+                            perm[(xy01_0 + uz1) & 255u], perm[(xy01_1 + uz1) & 255u],
+                            perm[(xy01_2 + uz1) & 255u], perm[(xy01_3 + uz1) & 255u], v_rx, v_ry1, v_rz1);
+                        c111 = mc_grad_dot_xz_plus_y_f32x4(
+                            perm[(xy11_0 + uz1) & 255u], perm[(xy11_1 + uz1) & 255u],
+                            perm[(xy11_2 + uz1) & 255u], perm[(xy11_3 + uz1) & 255u], v_rx1, v_ry1, v_rz1);
+                    }
+                    k_v128_t val = k_f32x4_mul(v_amp, mc_lerp3_f32x4(
+                        v_alphaX, v_alphaY, v_alphaZ, c000, c100, c010, c110, c001, c101, c011, c111));
+                    if (accumulate) {
+                        k_v128_store(col + iy, k_f32x4_add(k_v128_load(col + iy), val));
+                    } else {
+                        k_v128_store(col + iy, val);
+                    }
+                }
+                for (; iy < ny; iy++) {
+                    double sy = mc_wrap_f64(((double)(minY + iy * stepY) * yScale) * freq) + offsetY;
+                    int32_t floorY = mc_floor_f64_i32(sy);
+                    float ry = (float)(sy - (double)floorY), ry1 = ry - 1.0f;
+                    float alphaY = mc_smoothstep_f32(ry);
+                    if (!hasCell || lastFloorY != floorY) {
+                        uint32_t _uy0 = (uint32_t)floorY, _uy1 = _uy0 + 1u;
+                        uint32_t _xy00 = perm[(px0 + _uy0) & 255u], _xy01 = perm[(px0 + _uy1) & 255u];
+                        uint32_t _xy10 = perm[(px1 + _uy0) & 255u], _xy11 = perm[(px1 + _uy1) & 255u];
+                        mc_grad_xz_y(perm[(_xy00 + uz0) & 255u], rx,  rz,  &d000xz, &g000y);
+                        mc_grad_xz_y(perm[(_xy10 + uz0) & 255u], rx1, rz,  &d100xz, &g100y);
+                        mc_grad_xz_y(perm[(_xy01 + uz0) & 255u], rx,  rz,  &d010xz, &g010y);
+                        mc_grad_xz_y(perm[(_xy11 + uz0) & 255u], rx1, rz,  &d110xz, &g110y);
+                        mc_grad_xz_y(perm[(_xy00 + uz1) & 255u], rx,  rz1, &d001xz, &g001y);
+                        mc_grad_xz_y(perm[(_xy10 + uz1) & 255u], rx1, rz1, &d101xz, &g101y);
+                        mc_grad_xz_y(perm[(_xy01 + uz1) & 255u], rx,  rz1, &d011xz, &g011y);
+                        mc_grad_xz_y(perm[(_xy11 + uz1) & 255u], rx1, rz1, &d111xz, &g111y);
+                        lastFloorY = floorY; hasCell = 1;
+                    }
+                    float val = amplitude * mc_lerp3_f32(
+                        alphaX, alphaY, alphaZ,
+                        d000xz + g000y * ry,  d100xz + g100y * ry,
+                        d010xz + g010y * ry1, d110xz + g110y * ry1,
+                        d001xz + g001y * ry,  d101xz + g101y * ry,
+                        d011xz + g011y * ry1, d111xz + g111y * ry1);
+                    if (accumulate) col[iy] += val;
+                    else col[iy] = val;
+                }
+            } else {
+                k_v128_t v_baseX = k_f64x2_splat(baseX);
+                int32_t iy = 0;
+                for (; iy + 4 <= ny; iy += 4) {
+                    int32_t by0 = minY + (iy + 0) * stepY;
+                    int32_t by1 = minY + (iy + 1) * stepY;
+                    int32_t by2 = minY + (iy + 2) * stepY;
+                    int32_t by3 = minY + (iy + 3) * stepY;
+                    k_v128_t vsx = k_v128_load_u(sxCol + iy);
+                    k_v128_t vsz = k_v128_load_u(szCol + iy);
+
+                    k_v128_t x01 = k_f64x2_add(mc_wrap_f64x2(k_f64x2_mul(
+                        k_f64x2_add(v_baseX, k_f64x2_promote_low_f32x4(vsx)), v_freq)), v_xo);
+                    k_v128_t x23 = k_f64x2_add(mc_wrap_f64x2(k_f64x2_mul(
+                        k_f64x2_add(v_baseX, k_f64x2_promote_high_f32x4(vsx)), v_freq)), v_xo);
+                    k_v128_t y01 = k_f64x2_mul(k_f64x2_mul(k_f64x2_convert_i32_pair(by0, by1), v_yS), v_freq);
+                    k_v128_t y23 = k_f64x2_mul(k_f64x2_mul(k_f64x2_convert_i32_pair(by2, by3), v_yS), v_freq);
+                    if (needWrapY) { y01 = mc_wrap_f64x2(y01); y23 = mc_wrap_f64x2(y23); }
+                    y01 = k_f64x2_add(y01, v_yo); y23 = k_f64x2_add(y23, v_yo);
+                    k_v128_t z01 = k_f64x2_add(mc_wrap_f64x2(k_f64x2_mul(
+                        k_f64x2_add(v_baseZ, k_f64x2_promote_low_f32x4(vsz)), v_freq)), v_zo);
+                    k_v128_t z23 = k_f64x2_add(mc_wrap_f64x2(k_f64x2_mul(
+                        k_f64x2_add(v_baseZ, k_f64x2_promote_high_f32x4(vsz)), v_freq)), v_zo);
+
+                    k_v128_t fx01 = k_f64x2_floor(x01), fx23 = k_f64x2_floor(x23);
+                    k_v128_t fy01 = k_f64x2_floor(y01), fy23 = k_f64x2_floor(y23);
+                    k_v128_t fz01 = k_f64x2_floor(z01), fz23 = k_f64x2_floor(z23);
+                    int32_t ifx0 = (int32_t)k_f64x2_lane0(fx01), ifx1 = (int32_t)k_f64x2_lane1(fx01);
+                    int32_t ifx2 = (int32_t)k_f64x2_lane0(fx23), ifx3 = (int32_t)k_f64x2_lane1(fx23);
+                    uint32_t uy0_0 = (uint32_t)(int32_t)k_f64x2_lane0(fy01), uy0_1 = (uint32_t)(int32_t)k_f64x2_lane1(fy01);
+                    uint32_t uy0_2 = (uint32_t)(int32_t)k_f64x2_lane0(fy23), uy0_3 = (uint32_t)(int32_t)k_f64x2_lane1(fy23);
+                    uint32_t uz0_0 = (uint32_t)(int32_t)k_f64x2_lane0(fz01), uz0_1 = (uint32_t)(int32_t)k_f64x2_lane1(fz01);
+                    uint32_t uz0_2 = (uint32_t)(int32_t)k_f64x2_lane0(fz23), uz0_3 = (uint32_t)(int32_t)k_f64x2_lane1(fz23);
+
+                    k_v128_t v_rx = k_f32x4_demote_pair(k_f64x2_sub(x01, fx01), k_f64x2_sub(x23, fx23));
+                    k_v128_t v_ry = k_f32x4_demote_pair(k_f64x2_sub(y01, fy01), k_f64x2_sub(y23, fy23));
+                    k_v128_t v_rz = k_f32x4_demote_pair(k_f64x2_sub(z01, fz01), k_f64x2_sub(z23, fz23));
+                    k_v128_t v_rx1 = k_f32x4_sub(v_rx, v_one_f);
+                    k_v128_t v_ry1 = k_f32x4_sub(v_ry, v_one_f);
+                    k_v128_t v_rz1 = k_f32x4_sub(v_rz, v_one_f);
+                    k_v128_t v_alphaX = mc_smoothstep_f32x4(v_rx);
+                    k_v128_t v_alphaY = mc_smoothstep_f32x4(v_ry);
+                    k_v128_t v_alphaZ = mc_smoothstep_f32x4(v_rz);
+
+                    uint32_t p0_0 = perm[(uint32_t)ifx0 & 255u], p1_0 = perm[(uint32_t)(ifx0 + 1) & 255u];
+                    uint32_t p0_1 = perm[(uint32_t)ifx1 & 255u], p1_1 = perm[(uint32_t)(ifx1 + 1) & 255u];
+                    uint32_t p0_2 = perm[(uint32_t)ifx2 & 255u], p1_2 = perm[(uint32_t)(ifx2 + 1) & 255u];
+                    uint32_t p0_3 = perm[(uint32_t)ifx3 & 255u], p1_3 = perm[(uint32_t)(ifx3 + 1) & 255u];
+
+                    uint32_t xy00_0 = perm[(p0_0 + uy0_0) & 255u], xy01_0 = perm[(p0_0 + uy0_0 + 1u) & 255u];
+                    uint32_t xy10_0 = perm[(p1_0 + uy0_0) & 255u], xy11_0 = perm[(p1_0 + uy0_0 + 1u) & 255u];
+                    uint32_t xy00_1 = perm[(p0_1 + uy0_1) & 255u], xy01_1 = perm[(p0_1 + uy0_1 + 1u) & 255u];
+                    uint32_t xy10_1 = perm[(p1_1 + uy0_1) & 255u], xy11_1 = perm[(p1_1 + uy0_1 + 1u) & 255u];
+                    uint32_t xy00_2 = perm[(p0_2 + uy0_2) & 255u], xy01_2 = perm[(p0_2 + uy0_2 + 1u) & 255u];
+                    uint32_t xy10_2 = perm[(p1_2 + uy0_2) & 255u], xy11_2 = perm[(p1_2 + uy0_2 + 1u) & 255u];
+                    uint32_t xy00_3 = perm[(p0_3 + uy0_3) & 255u], xy01_3 = perm[(p0_3 + uy0_3 + 1u) & 255u];
+                    uint32_t xy10_3 = perm[(p1_3 + uy0_3) & 255u], xy11_3 = perm[(p1_3 + uy0_3 + 1u) & 255u];
+
+                    k_v128_t c000 = mc_grad_dot_xz_plus_y_f32x4(
+                        perm[(xy00_0 + uz0_0) & 255u], perm[(xy00_1 + uz0_1) & 255u],
+                        perm[(xy00_2 + uz0_2) & 255u], perm[(xy00_3 + uz0_3) & 255u], v_rx, v_ry, v_rz);
+                    k_v128_t c100 = mc_grad_dot_xz_plus_y_f32x4(
+                        perm[(xy10_0 + uz0_0) & 255u], perm[(xy10_1 + uz0_1) & 255u],
+                        perm[(xy10_2 + uz0_2) & 255u], perm[(xy10_3 + uz0_3) & 255u], v_rx1, v_ry, v_rz);
+                    k_v128_t c010 = mc_grad_dot_xz_plus_y_f32x4(
+                        perm[(xy01_0 + uz0_0) & 255u], perm[(xy01_1 + uz0_1) & 255u],
+                        perm[(xy01_2 + uz0_2) & 255u], perm[(xy01_3 + uz0_3) & 255u], v_rx, v_ry1, v_rz);
+                    k_v128_t c110 = mc_grad_dot_xz_plus_y_f32x4(
+                        perm[(xy11_0 + uz0_0) & 255u], perm[(xy11_1 + uz0_1) & 255u],
+                        perm[(xy11_2 + uz0_2) & 255u], perm[(xy11_3 + uz0_3) & 255u], v_rx1, v_ry1, v_rz);
+                    k_v128_t c001 = mc_grad_dot_xz_plus_y_f32x4(
+                        perm[(xy00_0 + uz0_0 + 1u) & 255u], perm[(xy00_1 + uz0_1 + 1u) & 255u],
+                        perm[(xy00_2 + uz0_2 + 1u) & 255u], perm[(xy00_3 + uz0_3 + 1u) & 255u], v_rx, v_ry, v_rz1);
+                    k_v128_t c101 = mc_grad_dot_xz_plus_y_f32x4(
+                        perm[(xy10_0 + uz0_0 + 1u) & 255u], perm[(xy10_1 + uz0_1 + 1u) & 255u],
+                        perm[(xy10_2 + uz0_2 + 1u) & 255u], perm[(xy10_3 + uz0_3 + 1u) & 255u], v_rx1, v_ry, v_rz1);
+                    k_v128_t c011 = mc_grad_dot_xz_plus_y_f32x4(
+                        perm[(xy01_0 + uz0_0 + 1u) & 255u], perm[(xy01_1 + uz0_1 + 1u) & 255u],
+                        perm[(xy01_2 + uz0_2 + 1u) & 255u], perm[(xy01_3 + uz0_3 + 1u) & 255u], v_rx, v_ry1, v_rz1);
+                    k_v128_t c111 = mc_grad_dot_xz_plus_y_f32x4(
+                        perm[(xy11_0 + uz0_0 + 1u) & 255u], perm[(xy11_1 + uz0_1 + 1u) & 255u],
+                        perm[(xy11_2 + uz0_2 + 1u) & 255u], perm[(xy11_3 + uz0_3 + 1u) & 255u], v_rx1, v_ry1, v_rz1);
+
+                    k_v128_t val = k_f32x4_mul(v_amp, mc_lerp3_f32x4(
+                        v_alphaX, v_alphaY, v_alphaZ, c000, c100, c010, c110, c001, c101, c011, c111));
+                    if (accumulate) {
+                        k_v128_store(col + iy, k_f32x4_add(k_v128_load(col + iy), val));
+                    } else {
+                        k_v128_store(col + iy, val);
+                    }
+                }
+                for (; iy < ny; iy++) {
+                    double sx = mc_wrap_f64((baseX + (double)sxCol[iy]) * freq) + offsetX;
+                    double sy = mc_wrap_f64(((double)(minY + iy * stepY) * yScale) * freq) + offsetY;
+                    double sz = mc_wrap_f64((baseZ + (double)szCol[iy]) * freq) + offsetZ;
+                    int32_t floorX = mc_floor_f64_i32(sx), floorY = mc_floor_f64_i32(sy), floorZ = mc_floor_f64_i32(sz);
+                    float rx = (float)(sx - (double)floorX), rx1 = rx - 1.0f;
+                    float ry = (float)(sy - (double)floorY), ry1 = ry - 1.0f;
+                    float rz = (float)(sz - (double)floorZ), rz1 = rz - 1.0f;
+                    float alphaX = mc_smoothstep_f32(rx), alphaY = mc_smoothstep_f32(ry), alphaZ = mc_smoothstep_f32(rz);
+                    uint32_t px0 = perm[(uint32_t)floorX & 255u], px1 = perm[(uint32_t)(floorX + 1) & 255u];
+                    uint32_t uy0 = (uint32_t)floorY, uy1 = uy0 + 1u;
+                    uint32_t uz0 = (uint32_t)floorZ, uz1 = uz0 + 1u;
+                    uint32_t xy00 = perm[(px0 + uy0) & 255u], xy01 = perm[(px0 + uy1) & 255u];
+                    uint32_t xy10 = perm[(px1 + uy0) & 255u], xy11 = perm[(px1 + uy1) & 255u];
+                    float d000xz, g000y, d100xz, g100y, d010xz, g010y, d110xz, g110y;
+                    float d001xz, g001y, d101xz, g101y, d011xz, g011y, d111xz, g111y;
+                    mc_grad_xz_y(perm[(xy00 + uz0) & 255u], rx,  rz,  &d000xz, &g000y);
+                    mc_grad_xz_y(perm[(xy10 + uz0) & 255u], rx1, rz,  &d100xz, &g100y);
+                    mc_grad_xz_y(perm[(xy01 + uz0) & 255u], rx,  rz,  &d010xz, &g010y);
+                    mc_grad_xz_y(perm[(xy11 + uz0) & 255u], rx1, rz,  &d110xz, &g110y);
+                    mc_grad_xz_y(perm[(xy00 + uz1) & 255u], rx,  rz1, &d001xz, &g001y);
+                    mc_grad_xz_y(perm[(xy10 + uz1) & 255u], rx1, rz1, &d101xz, &g101y);
+                    mc_grad_xz_y(perm[(xy01 + uz1) & 255u], rx,  rz1, &d011xz, &g011y);
+                    mc_grad_xz_y(perm[(xy11 + uz1) & 255u], rx1, rz1, &d111xz, &g111y);
+                    float val = amplitude * mc_lerp3_f32(
+                        alphaX, alphaY, alphaZ,
+                        d000xz + g000y * ry,  d100xz + g100y * ry,
+                        d010xz + g010y * ry1, d110xz + g110y * ry1,
+                        d001xz + g001y * ry,  d101xz + g101y * ry,
+                        d011xz + g011y * ry1, d111xz + g111y * ry1);
+                    if (accumulate) col[iy] += val;
+                    else col[iy] = val;
+                }
+            }
+        }
+    }
+}
+
 
 /* ============================================================================
  * KERNEL 10: wasm_xxhash32

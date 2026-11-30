@@ -20,6 +20,7 @@ import net.minecraft.world.level.levelgen.densityfunction.DensityVolume;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
 import net.minecraft.world.level.levelgen.structure.pools.JigsawJunction;
+import net.minecraft.world.level.levelgen.synth.NoiseStack;
 import net.minecraft.world.level.levelgen.synth.PerlinNoise;
 import net.minecraft.world.level.levelgen.synth.SmearedPerlinNoise;
 import org.jspecify.annotations.Nullable;
@@ -43,6 +44,7 @@ public final class WebSimdKernels {
 
 	private static int simdState;
 	private static int perlinState;
+	private static int perlinShiftedState;
 	private static int lz4State;
 	private static int bigIntState;
 	private static boolean worldgenInstalled;
@@ -53,6 +55,8 @@ public final class WebSimdKernels {
 	private static final byte[][] perlinPermKeys = new byte[PERLIN_PERM_SLOTS][];
 	private static long perlinOutPtr;
 	private static int perlinOutCap;
+	private static long perlinShiftPtr;
+	private static int perlinShiftCap;
 
 	private static long lz4HashTablePtr;
 	private static long lz4SrcPtr;
@@ -114,10 +118,13 @@ public final class WebSimdKernels {
 		}
 		PerlinNoise.simdVolumeHook = WebSimdKernels::perlinAddToVolume;
 		SmearedPerlinNoise.simdSmearedVolumeHook = WebSimdKernels::smearedPerlinAddToVolume;
-		Aquifer.SimdHooks.voronoiHook = WebSimdKernels::aquiferVoronoiBatch;
+		NoiseStack.simdPerlinStackHook = WebSimdKernels::perlinStackEvalVolume;
+		NoiseStack.simdSmearedPerlinStackHook = WebSimdKernels::smearedPerlinStackEvalVolume;
+		NoiseStack.simdShiftedXzPerlinStackHook = WebSimdKernels::perlinShiftedXzStack;
+		Aquifer.SimdHooks.voronoiHook = WebSimdKernels::aquiferVoronoiBatchScatter;
 		Beardifier.simdVolumeHook = WebSimdKernels::beardifierVolume;
 		BiomeManager.simdFiddleBatchHook = WebSimdKernels::biomeFiddleBatch;
-		System.out.println("[26.3-simd] worldgen SIMD kernels installed (PerlinNoise, SmearedPerlinNoise, Aquifer, Beardifier, BiomeManager)");
+		System.out.println("[26.3-simd] worldgen SIMD kernels installed (PerlinNoise, SmearedPerlinNoise, NoiseStack, ShiftedXz, Aquifer, Beardifier, BiomeManager)");
 	}
 
 	public static void installClient() {
@@ -158,6 +165,7 @@ public final class WebSimdKernels {
 	public static void resetProbe() {
 		simdState = 0;
 		perlinState = 0;
+		perlinShiftedState = 0;
 		lz4State = 0;
 		bigIntState = 0;
 	}
@@ -173,6 +181,20 @@ public final class WebSimdKernels {
 		}
 		int avail = hasPerlinJs();
 		perlinState = avail != 0 ? 1 : -1;
+		return avail != 0;
+	}
+
+	private static boolean perlinShiftedReady() {
+		int p = perlinShiftedState;
+		if (p != 0) {
+			return p > 0;
+		}
+		if (!ready()) {
+			perlinShiftedState = -1;
+			return false;
+		}
+		int avail = hasPerlinShiftedJs();
+		perlinShiftedState = avail != 0 ? 1 : -1;
 		return avail != 0;
 	}
 
@@ -400,6 +422,279 @@ public final class WebSimdKernels {
 		return true;
 	}
 
+	private static void ensurePerlinShift(final int total) {
+		if (perlinShiftPtr == MemoryUtil.NULL || perlinShiftCap < total) {
+			if (perlinShiftPtr != MemoryUtil.NULL) {
+				MemoryUtil.nmemFree(perlinShiftPtr);
+			}
+			int cap = growCap(perlinShiftCap, total, 1024);
+			long halfBytes = align16((long) cap * 4L);
+			perlinShiftPtr = MemoryUtil.nmemAlloc(halfBytes * 2L);
+			perlinShiftCap = cap;
+		}
+	}
+
+	public static boolean perlinStackEvalVolume(
+		final byte[][] perms,
+		final double[] offsetX, final double[] offsetY, final double[] offsetZ,
+		final double[] frequencies, final float[] amplitudes,
+		final DensityBuffer buffer,
+		final DensityVolume volume,
+		final double xzScale, final double yScale,
+		final float amplitude,
+		final boolean overwrite
+	) {
+		if (!MemoryUtil.LINEAR || !perlinReady() || perms == null || buffer == null || volume == null) {
+			return false;
+		}
+		int count = perms.length;
+		if (count == 0) {
+			if (overwrite) {
+				buffer.fill(0.0F);
+			}
+			return true;
+		}
+		int nx = volume.sizeX();
+		int ny = volume.sizeY();
+		int nz = volume.sizeZ();
+		if (nx <= 0 || ny <= 0 || nz <= 0) {
+			return true;
+		}
+		long totalLong = (long) nx * (long) ny * (long) nz;
+		if (totalLong < MIN_BATCH_SIZE || totalLong > Integer.MAX_VALUE || (int) totalLong > buffer.size()) {
+			return false;
+		}
+		int total = (int) totalLong;
+		ensurePerlinOut(total);
+		int minX = volume.minBlockX();
+		int minY = volume.minBlockY();
+		int minZ = volume.minBlockZ();
+		int stepX = volume.stepBlockX();
+		int stepY = volume.stepBlockY();
+		int stepZ = volume.stepBlockZ();
+		int outAddr = (int) perlinOutPtr;
+
+		if (!overwrite && count == 1) {
+			long permPtr = resolvePerlinPermPtr(perms[0]);
+			double freq = frequencies[0];
+			jsPerlinAddToVolume(
+				(int) permPtr,
+				offsetX[0], offsetY[0], offsetZ[0],
+				minX, minY, minZ,
+				stepX, stepY, stepZ,
+				nx, ny, nz,
+				xzScale * freq, yScale * freq,
+				amplitude * amplitudes[0],
+				outAddr, 0
+			);
+			long op = perlinOutPtr;
+			for (int i = 0; i < total; i++) {
+				buffer.addTo(i, MemoryUtil.memGetFloat(op));
+				op += 4L;
+			}
+			return true;
+		}
+
+		if (!overwrite) {
+			long op = perlinOutPtr;
+			for (int i = 0; i < total; i++) {
+				MemoryUtil.memPutFloat(op, buffer.get(i));
+				op += 4L;
+			}
+		}
+
+		for (int k = 0; k < count; k++) {
+			long permPtr = resolvePerlinPermPtr(perms[k]);
+			double freq = frequencies[k];
+			jsPerlinAddToVolume(
+				(int) permPtr,
+				offsetX[k], offsetY[k], offsetZ[k],
+				minX, minY, minZ,
+				stepX, stepY, stepZ,
+				nx, ny, nz,
+				xzScale * freq, yScale * freq,
+				amplitude * amplitudes[k],
+				outAddr, (overwrite && k == 0) ? 0 : 1
+			);
+		}
+
+		long op = perlinOutPtr;
+		for (int i = 0; i < total; i++) {
+			buffer.set(i, MemoryUtil.memGetFloat(op));
+			op += 4L;
+		}
+		return true;
+	}
+
+	public static boolean smearedPerlinStackEvalVolume(
+		final byte[][] perms,
+		final double[] offsetX, final double[] offsetY, final double[] offsetZ,
+		final double[] fudgeYScales,
+		final double[] frequencies, final float[] amplitudes,
+		final DensityBuffer buffer,
+		final DensityVolume volume,
+		final double xzScale, final double yScale,
+		final float amplitude,
+		final boolean overwrite
+	) {
+		if (!MemoryUtil.LINEAR || !perlinReady() || perms == null || buffer == null || volume == null) {
+			return false;
+		}
+		int count = perms.length;
+		if (count == 0) {
+			if (overwrite) {
+				buffer.fill(0.0F);
+			}
+			return true;
+		}
+		int nx = volume.sizeX();
+		int ny = volume.sizeY();
+		int nz = volume.sizeZ();
+		if (nx <= 0 || ny <= 0 || nz <= 0) {
+			return true;
+		}
+		long totalLong = (long) nx * (long) ny * (long) nz;
+		if (totalLong < MIN_BATCH_SIZE || totalLong > Integer.MAX_VALUE || (int) totalLong > buffer.size()) {
+			return false;
+		}
+		int total = (int) totalLong;
+		ensurePerlinOut(total);
+		int minX = volume.minBlockX();
+		int minY = volume.minBlockY();
+		int minZ = volume.minBlockZ();
+		int stepX = volume.stepBlockX();
+		int stepY = volume.stepBlockY();
+		int stepZ = volume.stepBlockZ();
+		int outAddr = (int) perlinOutPtr;
+
+		if (!overwrite && count == 1) {
+			long permPtr = resolvePerlinPermPtr(perms[0]);
+			double freq = frequencies[0];
+			jsSmearedPerlinAddToVolume(
+				(int) permPtr,
+				offsetX[0], offsetY[0], offsetZ[0],
+				fudgeYScales[0],
+				minX, minY, minZ,
+				stepX, stepY, stepZ,
+				nx, ny, nz,
+				xzScale * freq, yScale * freq,
+				amplitude * amplitudes[0],
+				outAddr, 0
+			);
+			long op = perlinOutPtr;
+			for (int i = 0; i < total; i++) {
+				buffer.addTo(i, MemoryUtil.memGetFloat(op));
+				op += 4L;
+			}
+			return true;
+		}
+
+		if (!overwrite) {
+			long op = perlinOutPtr;
+			for (int i = 0; i < total; i++) {
+				MemoryUtil.memPutFloat(op, buffer.get(i));
+				op += 4L;
+			}
+		}
+
+		for (int k = 0; k < count; k++) {
+			long permPtr = resolvePerlinPermPtr(perms[k]);
+			double freq = frequencies[k];
+			jsSmearedPerlinAddToVolume(
+				(int) permPtr,
+				offsetX[k], offsetY[k], offsetZ[k],
+				fudgeYScales[k],
+				minX, minY, minZ,
+				stepX, stepY, stepZ,
+				nx, ny, nz,
+				xzScale * freq, yScale * freq,
+				amplitude * amplitudes[k],
+				outAddr, (overwrite && k == 0) ? 0 : 1
+			);
+		}
+
+		long op = perlinOutPtr;
+		for (int i = 0; i < total; i++) {
+			buffer.set(i, MemoryUtil.memGetFloat(op));
+			op += 4L;
+		}
+		return true;
+	}
+
+	public static boolean perlinShiftedXzStack(
+		final byte[][] perms,
+		final double[] offsetX, final double[] offsetY, final double[] offsetZ,
+		final double[] frequencies, final float[] amplitudes,
+		final DensityBuffer shiftXAndOut,
+		final DensityBuffer shiftZ,
+		final DensityVolume volume,
+		final double xzScale, final double yScale
+	) {
+		if (!MemoryUtil.LINEAR || !perlinShiftedReady() || perms == null || shiftXAndOut == null || shiftZ == null || volume == null) {
+			return false;
+		}
+		int count = perms.length;
+		if (count == 0) {
+			shiftXAndOut.fill(0.0F);
+			return true;
+		}
+		int nx = volume.sizeX();
+		int ny = volume.sizeY();
+		int nz = volume.sizeZ();
+		if (nx <= 0 || ny <= 0 || nz <= 0) {
+			return true;
+		}
+		long totalLong = (long) nx * (long) ny * (long) nz;
+		if (totalLong < MIN_BATCH_SIZE || totalLong > Integer.MAX_VALUE
+			|| (int) totalLong > shiftXAndOut.size() || (int) totalLong > shiftZ.size()) {
+			return false;
+		}
+		int total = (int) totalLong;
+		ensurePerlinOut(total);
+		ensurePerlinShift(total);
+		long shxPtr = perlinShiftPtr;
+		long shzPtr = perlinShiftPtr + align16((long) perlinShiftCap * 4L);
+		long sxp = shxPtr;
+		long szp = shzPtr;
+		for (int i = 0; i < total; i++) {
+			MemoryUtil.memPutFloat(sxp, shiftXAndOut.get(i));
+			MemoryUtil.memPutFloat(szp, shiftZ.get(i));
+			sxp += 4L;
+			szp += 4L;
+		}
+
+		int minX = volume.minBlockX();
+		int minY = volume.minBlockY();
+		int minZ = volume.minBlockZ();
+		int stepX = volume.stepBlockX();
+		int stepY = volume.stepBlockY();
+		int stepZ = volume.stepBlockZ();
+		int shxAddr = (int) shxPtr;
+		int shzAddr = (int) shzPtr;
+		int outAddr = (int) perlinOutPtr;
+		for (int k = 0; k < count; k++) {
+			long permPtr = resolvePerlinPermPtr(perms[k]);
+			jsPerlinShiftedXzVolume(
+				(int) permPtr,
+				offsetX[k], offsetY[k], offsetZ[k],
+				minX, minY, minZ,
+				stepX, stepY, stepZ,
+				nx, ny, nz,
+				xzScale, yScale, frequencies[k],
+				amplitudes[k],
+				shxAddr, shzAddr,
+				outAddr, k == 0 ? 0 : 1
+			);
+		}
+
+		long op = perlinOutPtr;
+		for (int i = 0; i < total; i++) {
+			shiftXAndOut.set(i, MemoryUtil.memGetFloat(op));
+			op += 4L;
+		}
+		return true;
+	}
+
 	private static void ensureLz4Buffers(final int srcNeeded, final int dstNeeded) {
 		if (lz4HashTablePtr == MemoryUtil.NULL) {
 			lz4HashTablePtr = MemoryUtil.nmemAlloc((long) LZ4_HASH_TABLE_BYTES);
@@ -492,21 +787,7 @@ public final class WebSimdKernels {
 		return true;
 	}
 
-	public static boolean aquiferVoronoiBatch(
-		final int[] cellXyz, final int cellCount,
-		final int[] queryXyz, final int queryStart, final int queryCount,
-		final int[] outBestIdx4, final int[] outBestDist4
-	) {
-		if (!MemoryUtil.LINEAR || !ready() || cellXyz == null || queryXyz == null || outBestIdx4 == null || outBestDist4 == null) {
-			return false;
-		}
-		if (cellCount <= 0 || queryCount < MIN_BATCH_SIZE || queryStart < 0) {
-			return false;
-		}
-		if (cellXyz.length < cellCount * 3 || queryXyz.length < (queryStart + queryCount) * 3
-			|| outBestIdx4.length < queryCount * 4 || outBestDist4.length < queryCount * 4) {
-			return false;
-		}
+	private static void ensureAquiferArenas(final int cellCount, final int queryCount) {
 		if (aquiferCellPtr == MemoryUtil.NULL || aquiferCellCap < cellCount) {
 			if (aquiferCellPtr != MemoryUtil.NULL) {
 				MemoryUtil.nmemFree(aquiferCellPtr);
@@ -532,6 +813,24 @@ public final class WebSimdKernels {
 			aquiferOutPtr = MemoryUtil.nmemAlloc(halfBytes * 2L);
 			aquiferOutCap = cap;
 		}
+	}
+
+	public static boolean aquiferVoronoiBatch(
+		final int[] cellXyz, final int cellCount,
+		final int[] queryXyz, final int queryStart, final int queryCount,
+		final int[] outBestIdx4, final int[] outBestDist4
+	) {
+		if (!MemoryUtil.LINEAR || !ready() || cellXyz == null || queryXyz == null || outBestIdx4 == null || outBestDist4 == null) {
+			return false;
+		}
+		if (cellCount <= 0 || queryCount < MIN_BATCH_SIZE || queryStart < 0) {
+			return false;
+		}
+		if (cellXyz.length < cellCount * 3 || queryXyz.length < (queryStart + queryCount) * 3
+			|| outBestIdx4.length < queryCount * 4 || outBestDist4.length < queryCount * 4) {
+			return false;
+		}
+		ensureAquiferArenas(cellCount, queryCount);
 
 		long cp = aquiferCellPtr;
 		int cellInts = cellCount * 3;
@@ -563,6 +862,66 @@ public final class WebSimdKernels {
 			outBestDist4[i] = MemoryUtil.memGetInt(dp);
 			ip += 4L;
 			dp += 4L;
+		}
+		return true;
+	}
+
+	public static boolean aquiferVoronoiBatchScatter(
+		final int[] cellXyz, final int[] cellGridIdx, final int cellCount,
+		final int[] queryXyz, final int[] querySlot, final int queryStart, final int queryCount,
+		final int[] outSlotIdx4, final int[] outSlotDist4, final boolean[] outSlotValid
+	) {
+		if (!MemoryUtil.LINEAR || !ready() || cellXyz == null || cellGridIdx == null
+			|| queryXyz == null || querySlot == null || outSlotIdx4 == null || outSlotDist4 == null || outSlotValid == null) {
+			return false;
+		}
+		if (cellCount <= 0 || queryCount < MIN_BATCH_SIZE || queryStart < 0) {
+			return false;
+		}
+		if (cellXyz.length < cellCount * 3 || cellGridIdx.length < cellCount
+			|| queryXyz.length < (queryStart + queryCount) * 3 || querySlot.length < queryStart + queryCount) {
+			return false;
+		}
+		ensureAquiferArenas(cellCount, queryCount);
+
+		long cp = aquiferCellPtr;
+		int cellInts = cellCount * 3;
+		for (int i = 0; i < cellInts; i++) {
+			MemoryUtil.memPutInt(cp, cellXyz[i]);
+			cp += 4L;
+		}
+		long qp = aquiferQueryPtr;
+		int qBase = queryStart * 3;
+		int qInts = queryCount * 3;
+		for (int i = 0; i < qInts; i++) {
+			MemoryUtil.memPutInt(qp, queryXyz[qBase + i]);
+			qp += 4L;
+		}
+
+		long outIdxPtr = aquiferOutPtr;
+		long outDistPtr = aquiferOutPtr + align16((long) aquiferOutCap * 16L);
+		jsAquiferVoronoiBatch(
+			(int) aquiferCellPtr, cellCount,
+			(int) aquiferQueryPtr, queryCount,
+			(int) outIdxPtr, (int) outDistPtr
+		);
+
+		long ip = outIdxPtr;
+		long dp = outDistPtr;
+		for (int i = 0; i < queryCount; i++) {
+			int s = querySlot[queryStart + i];
+			int s4 = s << 2;
+			outSlotIdx4[s4] = cellGridIdx[MemoryUtil.memGetInt(ip)];
+			outSlotIdx4[s4 + 1] = cellGridIdx[MemoryUtil.memGetInt(ip + 4L)];
+			outSlotIdx4[s4 + 2] = cellGridIdx[MemoryUtil.memGetInt(ip + 8L)];
+			outSlotIdx4[s4 + 3] = cellGridIdx[MemoryUtil.memGetInt(ip + 12L)];
+			outSlotDist4[s4] = MemoryUtil.memGetInt(dp);
+			outSlotDist4[s4 + 1] = MemoryUtil.memGetInt(dp + 4L);
+			outSlotDist4[s4 + 2] = MemoryUtil.memGetInt(dp + 8L);
+			outSlotDist4[s4 + 3] = MemoryUtil.memGetInt(dp + 12L);
+			outSlotValid[s] = true;
+			ip += 16L;
+			dp += 16L;
 		}
 		return true;
 	}
@@ -988,6 +1347,7 @@ public final class WebSimdKernels {
 	public static void releaseTransientArenas() {
 		java.util.Arrays.fill(perlinPermKeys, null);
 		if (perlinOutPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(perlinOutPtr); perlinOutPtr = MemoryUtil.NULL; perlinOutCap = 0; }
+		if (perlinShiftPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(perlinShiftPtr); perlinShiftPtr = MemoryUtil.NULL; perlinShiftCap = 0; }
 		if (lz4SrcPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(lz4SrcPtr); lz4SrcPtr = MemoryUtil.NULL; lz4SrcCap = 0; }
 		if (lz4DstPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(lz4DstPtr); lz4DstPtr = MemoryUtil.NULL; lz4DstCap = 0; }
 		if (aquiferCellPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(aquiferCellPtr); aquiferCellPtr = MemoryUtil.NULL; aquiferCellCap = 0; }
@@ -1266,6 +1626,9 @@ public final class WebSimdKernels {
 	@JSBody(script = "var E = (typeof globalThis !== 'undefined' ? globalThis : self).__mcSimdEx; return (E && typeof E.simd_perlin_add_to_volume === 'function' && typeof E.simd_smeared_perlin_add_to_volume === 'function') ? 1 : 0;")
 	private static native int hasPerlinJs();
 
+	@JSBody(script = "var E = (typeof globalThis !== 'undefined' ? globalThis : self).__mcSimdEx; return (E && typeof E.simd_perlin_shifted_xz_volume === 'function') ? 1 : 0;")
+	private static native int hasPerlinShiftedJs();
+
 	@JSBody(script = "var E = (typeof globalThis !== 'undefined' ? globalThis : self).__mcSimdEx; return (E && typeof E.wasm_xxhash32 === 'function' && typeof E.wasm_lz4_compress_block === 'function' && typeof E.wasm_lz4_decompress_block === 'function') ? 1 : 0;")
 	private static native int hasLz4Js();
 
@@ -1297,6 +1660,22 @@ public final class WebSimdKernels {
 		int nx, int ny, int nz,
 		double xzScale, double yScale,
 		float amplitude,
+		int outPtr, int accumulate
+	);
+
+	@JSBody(
+		params = {"permPtr", "offsetX", "offsetY", "offsetZ", "minX", "minY", "minZ", "stepX", "stepY", "stepZ", "nx", "ny", "nz", "xzScale", "yScale", "freq", "amplitude", "shiftXPtr", "shiftZPtr", "outPtr", "accumulate"},
+		script = "globalThis.__mcSimdEx.simd_perlin_shifted_xz_volume(permPtr >>> 0, offsetX, offsetY, offsetZ, minX | 0, minY | 0, minZ | 0, stepX | 0, stepY | 0, stepZ | 0, nx | 0, ny | 0, nz | 0, xzScale, yScale, freq, amplitude, shiftXPtr >>> 0, shiftZPtr >>> 0, outPtr >>> 0, accumulate | 0);"
+	)
+	private static native void jsPerlinShiftedXzVolume(
+		int permPtr,
+		double offsetX, double offsetY, double offsetZ,
+		int minX, int minY, int minZ,
+		int stepX, int stepY, int stepZ,
+		int nx, int ny, int nz,
+		double xzScale, double yScale, double freq,
+		float amplitude,
+		int shiftXPtr, int shiftZPtr,
 		int outPtr, int accumulate
 	);
 
