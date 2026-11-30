@@ -314,13 +314,33 @@ public final class WebWorkerTransport {
 		+ "    || typeof serverRuntime !== 'string' || !serverWasm || !serverWasm.buffer) {"
 		+ "  throw new Error('embedded worker assets are not ready');"
 		+ "}"
+		+ "var genRuntime = globalThis.__minecraftWorkerGenRuntime, genWasm = globalThis.__minecraftWorkerGenWasm;"
+		+ "var serverAssets = raw, serverIndex = index;"
+		+ "var transfer = [serverWasm.buffer]; if (genWasm && genWasm.buffer) transfer.push(genWasm.buffer);"
+		+ "try {"
+		+ "  var parsed = typeof index === 'string' ? JSON.parse(index) : index;"
+		+ "  var outIdx = {}, total = 0, keys = Object.keys(parsed);"
+		+ "  for (var i = 0; i < keys.length; i++) {"
+		+ "    var k = keys[i];"
+		+ "    if (k.indexOf('assets/minecraft/') !== 0 || k.indexOf('assets/minecraft/lang/') === 0) { total += parsed[k][1]; }"
+		+ "  }"
+		+ "  var compact = new Uint8Array(total), pos = 0;"
+		+ "  for (var j = 0; j < keys.length; j++) {"
+		+ "    var k2 = keys[j];"
+		+ "    if (k2.indexOf('assets/minecraft/') !== 0 || k2.indexOf('assets/minecraft/lang/') === 0) {"
+		+ "      var span = parsed[k2], off = span[0], len = span[1];"
+		+ "      compact.set(raw.subarray(off, off + len), pos);"
+		+ "      outIdx[k2] = [pos, len];"
+		+ "      pos += len;"
+		+ "    }"
+		+ "  }"
+		+ "  serverAssets = compact; serverIndex = outIdx; transfer.push(compact.buffer);"
+		+ "} catch (e) {}"
 		+ "var blob = new Blob([source], {type: 'text/javascript'});"
 		+ "var url = URL.createObjectURL(blob);"
 		+ "var w; try { w = new Worker(url); } catch(e) { URL.revokeObjectURL(url); throw e; }"
 		+ "w.__minecraftSourceUrl = url;"
-		+ "var genRuntime = globalThis.__minecraftWorkerGenRuntime, genWasm = globalThis.__minecraftWorkerGenWasm;"
-		+ "var transfer = [serverWasm.buffer]; if (genWasm && genWasm.buffer) transfer.push(genWasm.buffer);"
-		+ "try { w.postMessage({__minecraftWorkerAssets: true, index: index, assets: raw,"
+		+ "try { w.postMessage({__minecraftWorkerAssets: true, index: serverIndex, assets: serverAssets,"
 		+ "  serverRuntime: serverRuntime, serverWasm: serverWasm,"
 		+ "  genRuntime: genRuntime || null, genWasm: genWasm || null}, transfer);"
 		+ "} catch(e) { w.terminate(); URL.revokeObjectURL(url); throw e; }"
@@ -357,7 +377,9 @@ public final class WebWorkerTransport {
 		"worker.onmessage = function(e) { handler(e.data.ch, e.data.dat); };")
 	private static native void attach(JSObject worker, Handler handler);
 
-	@JSBody(params = {"worker"}, script = "worker.terminate();"
+	@JSBody(params = {"worker"}, script =
+		"try { worker.onmessage = null; worker.onerror = null; worker.onmessageerror = null; } catch(e) {}"
+		+ "worker.terminate();"
 		+ "if (worker.__minecraftSourceUrl) { URL.revokeObjectURL(worker.__minecraftSourceUrl); delete worker.__minecraftSourceUrl; }")
 	public static native void terminate(JSObject worker);
 

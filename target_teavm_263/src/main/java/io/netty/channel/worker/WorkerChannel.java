@@ -44,10 +44,16 @@ public class WorkerChannel extends AbstractChannel {
 	}
 
 	public void onPacket(final byte[] packet) {
+		this.onPacket(packet, 0, packet.length);
+	}
+
+	public void onPacket(final byte[] packet, final int offset, final int length) {
 		if (!this.isOpen()) {
 			return;
 		}
-		final ByteBuf buf = Unpooled.wrappedBuffer(packet);
+		final ByteBuf buf = (offset == 0 && length == packet.length)
+			? Unpooled.wrappedBuffer(packet)
+			: Unpooled.wrappedBuffer(packet, offset, length);
 		this.pipeline().fireChannelRead(buf);
 	}
 

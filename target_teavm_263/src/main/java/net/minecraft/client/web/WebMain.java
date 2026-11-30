@@ -495,11 +495,11 @@ public class WebMain {
 
 	private static long frameAttempts;
 
-	private static long meshBudgetNanos(final long[] mark) {
+	private static long meshBudgetNanos(final long[] mark, final boolean throughput) {
 		if (minecraft == null || minecraft.options == null) {
 			return (long)(WebChunkBuildQueue.DEFAULT_BUDGET_MS * 1_000_000.0);
 		}
-		if (meshThroughputMode()) {
+		if (throughput) {
 			return (long)(WebChunkBuildQueue.LOADING_BUDGET_MS * 1_000_000.0);
 		}
 		int limit = minecraft.options.framerateLimit().get();
@@ -519,14 +519,22 @@ public class WebMain {
 		frameStartMs = System.nanoTime() / 1_000_000L;
 		frameAttempts++;
 		try {
+			WebMeshWorker.beginFrame();
 			WebWorkerNet.drainMessages();
 			WebWorkerLifecycle.updateDistances(minecraft.options.renderDistance().get(), minecraft.options.simulationDistance().get());
 			long[] mark = frameMarks;
 			mark[0] = System.nanoTime();
 			drainDeferredWork();
 			mark[1] = System.nanoTime();
+			long offloadStart = mark[1];
 			net.minecraft.client.renderer.chunk.Web263MeshOffload.frame();
-			WebChunkBuildQueue.drainForFrame(meshBudgetNanos(mark), meshThroughputMode());
+			long offloadNanos = System.nanoTime() - offloadStart;
+			boolean throughput = meshThroughputMode();
+			long meshBudget = meshBudgetNanos(mark, throughput) - offloadNanos;
+			if (throughput) {
+				meshBudget = Math.max(4_000_000L, meshBudget);
+			}
+			WebChunkBuildQueue.drainForFrame(meshBudget, throughput);
 			mark[2] = System.nanoTime();
 			minecraft.runFrame();
 			try {
@@ -735,7 +743,7 @@ public class WebMain {
 			int eq = param.indexOf('=');
 			if (eq > 0 && param.substring(0, eq).equals(name)) {
 				try {
-					return Math.max(2, Math.min(16, Integer.parseInt(param.substring(eq + 1).trim())));
+					return Integer.parseInt(param.substring(eq + 1).trim());
 				} catch (NumberFormatException ignored) {
 					return fallback;
 				}

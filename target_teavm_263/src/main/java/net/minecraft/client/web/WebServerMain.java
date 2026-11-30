@@ -16,6 +16,7 @@ public final class WebServerMain {
 
 	private static final int MAX_POLL_MS = 8;
 	private static final long IDLE_DRAIN_NANOS = 40L * 1_000_000L;
+	private static final long HELD_DRAIN_NANOS = 8L * 1_000_000L;
 	private static final long PREWARM_SLICE_NANOS = 12L * 1_000_000L;
 	private static final long INLINE_BUDGET_NANOS = 18L * 1_000_000L;
 	private static long genCreditNanos;
@@ -140,7 +141,7 @@ public final class WebServerMain {
 			if (slice) {
 				org.teavm.classlib.impl.Trampoline.drainUntil(Math.max(deadline, afterPump + 2_000_000L));
 			}
-			more = hold ? WebServerPump.drainHeld(IDLE_DRAIN_NANOS) : WebServerPump.drainIdle(IDLE_DRAIN_NANOS);
+			more = hold ? WebServerPump.drainHeld(HELD_DRAIN_NANOS) : WebServerPump.drainIdle(IDLE_DRAIN_NANOS);
 			if (!more && WebWorkerServer.current() == null) {
 				more = WebWorkerServer.tickPrewarm(PREWARM_SLICE_NANOS);
 			}

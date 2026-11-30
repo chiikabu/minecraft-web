@@ -86,6 +86,8 @@ public final class WebServerPump implements MinecraftServer.ServerLoopHost {
 	public void halted(final MinecraftServer haltedServer) {
 		if (server == haltedServer) {
 			server = null;
+			holdStart = 0L;
+			holdGaveUp = false;
 		}
 		if (shuttingDown) {
 			return;

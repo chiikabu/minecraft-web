@@ -27,7 +27,7 @@
 	var killAfter = parseInt(param("meshkillafter") || "0", 10) || 0;
 
 	var workers = [], resBufs = [], resLens = [], resHead = 0, jobs = new Map(), references = new Map(), names = new Map();
-	var bufPool = [], MAX_POOL = 12, MIN_POOL_BYTES = 4096, MAX_POOL_BYTES = 524288;
+	var bufPool = [], MAX_POOL = Math.max(16, maxInflight * 2), MIN_POOL_BYTES = 4096, MAX_POOL_BYTES = 524288;
 	var cachedMem = null, cachedMemU8 = null, cachedMemI32 = null;
 	var kernelCaps = 0, kernelCapsHalo2 = 0, engineHalo = 20, ready = 0, dead = 0, kernelTags = false;
 	var lastTagBuf = null;
@@ -89,9 +89,9 @@
 	function onResult(slot, buf, len, ret) {
 		if (ret) { recycleBuf(ret); }
 		var h = new Int32Array(buf, 0, 16), jobId = h[1], job = jobs.get(jobId);
-		slot.inflight = Math.max(0, slot.inflight - 1);
 		if (!job) { recycleBuf(buf); return; }
 		jobs.delete(jobId);
+		slot.inflight = Math.max(0, slot.inflight - 1);
 		stats.completed++;
 		stats.kernelMicros += h[11];
 		stats.roundTripMs += performance.now() - job.t0;
@@ -173,7 +173,17 @@
 				}
 			}
 			jobs.forEach(function (job, jobId) {
-				if (job.slot === slot) { jobs.delete(jobId); if (!job.verify) { pushResult(declineResult(jobId, job.epoch), 64); } }
+				if (job.slot === slot) {
+					jobs.delete(jobId);
+					if (job.verify) {
+						references.delete(jobId);
+						references.delete(-jobId);
+						job.bytes = null;
+						if (job.result) { recycleBuf(job.result); job.result = null; }
+					} else {
+						pushResult(declineResult(jobId, job.epoch), 64);
+					}
+				}
 			});
 			slot.inflight = 0;
 		};
@@ -334,7 +344,14 @@
 				if (kind === 3) {
 					names.clear();
 					references.clear();
+					jobs.clear();
+					resBufs.length = 0;
+					resLens.length = 0;
+					resHead = 0;
 					bufPool.length = 0;
+					for (i = 0; i < workers.length; i++) {
+						workers[i].inflight = 0;
+					}
 				}
 				var defBytes = cachedMemU8.slice(address, address + length).buffer;
 				stats.defBytes += length;

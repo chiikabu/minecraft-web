@@ -75,10 +75,14 @@ public final class WorkerChannelRegistry {
 	}
 
 	public static void deliver(final byte[] packet) {
+		deliver(packet, 0, packet.length);
+	}
+
+	public static void deliver(final byte[] packet, final int offset, final int length) {
 		if (client != null) {
-			client.onPacket(packet);
+			client.onPacket(packet, offset, length);
 		} else if (server != null) {
-			server.accepted().onPacket(packet);
+			server.accepted().onPacket(packet, offset, length);
 		}
 	}
 }

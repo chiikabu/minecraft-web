@@ -34,11 +34,18 @@ final class WebGenCodec {
 	static final byte KIND_BIOMES = 1;
 	static final byte KIND_TERRAIN = 2;
 
+	private static final TerrainAdjustment[] TERRAIN_ADJUSTMENTS = TerrainAdjustment.values();
+	private static final StructureTemplatePool.Projection[] PROJECTIONS = StructureTemplatePool.Projection.values();
+
 	private WebGenCodec() {
 	}
 
 	static FriendlyByteBuf buf() {
 		return new FriendlyByteBuf(Unpooled.buffer());
+	}
+
+	static FriendlyByteBuf buf(final int initialCapacity) {
+		return new FriendlyByteBuf(Unpooled.buffer(initialCapacity));
 	}
 
 	static FriendlyByteBuf wrap(final byte[] bytes) {
@@ -92,14 +99,14 @@ final class WebGenCodec {
 		List<Beardifier.Rigid> pieces = new ArrayList<>(n);
 		for (int i = 0; i < n; i++) {
 			BoundingBox box = readBox(buf);
-			TerrainAdjustment adj = TerrainAdjustment.values()[buf.readVarInt()];
+			TerrainAdjustment adj = TERRAIN_ADJUSTMENTS[buf.readVarInt()];
 			pieces.add(new Beardifier.Rigid(box, adj, buf.readInt()));
 		}
 		int m = buf.readVarInt();
 		List<JigsawJunction> junctions = new ArrayList<>(m);
 		for (int i = 0; i < m; i++) {
 			int sx = buf.readInt(), sy = buf.readInt(), sz = buf.readInt(), dy = buf.readInt();
-			junctions.add(new JigsawJunction(sx, sy, sz, dy, StructureTemplatePool.Projection.values()[buf.readVarInt()]));
+			junctions.add(new JigsawJunction(sx, sy, sz, dy, PROJECTIONS[buf.readVarInt()]));
 		}
 		BoundingBox affected = buf.readBoolean() ? readBox(buf) : null;
 		return new Beardifier(pieces, junctions, affected);

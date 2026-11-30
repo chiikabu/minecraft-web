@@ -211,6 +211,22 @@ public final class WebGenWorker {
 		}
 		d.neighborBiomes = neighborBiomes;
 		d.carverBiomeCache = new Long2ObjectOpenHashMap<>(256);
+		final int dSectionCount = d.sectionCount;
+		final int dMinSectionY = d.minSectionY;
+		final int dQuartMinY = d.quartMinY;
+		final int dQuartMaxY = d.quartMaxY;
+		d.biomes = new BiomeManager((qx, qy, qz) -> {
+			int cx = QuartPos.toSection(qx) - d.currentX + 1;
+			int cz = QuartPos.toSection(qz) - d.currentZ + 1;
+			if (cx < 0 || cx > 2 || cz < 0 || cz > 2 || (cx == 1 && cz == 1)) {
+				return d.currentChunk.getNoiseBiome(qx, qy, qz);
+			}
+			int clampedY = Mth.clamp(qy, dQuartMinY, dQuartMaxY);
+			int secIdx = (clampedY >> 2) - dMinSectionY;
+			return neighborBiomes[(cz * 3 + cx) * dSectionCount + secIdx].get(qx & 3, clampedY & 3, qz & 3);
+		}, d.biomeSeed);
+		d.biomes.enablePositionCache();
+		d.possibleBiomes = new ReferenceOpenHashSet<>(32);
 		dimensions.put(dimension, d);
 		log("gen worker " + workerIndex + ": " + dimension + " ready in " + (System.currentTimeMillis() - t) + "ms"
 			+ (cachedPruned ? " (pruned)" : " (full)"));
@@ -310,7 +326,7 @@ public final class WebGenWorker {
 		int z = buf.readInt();
 		byte kind = buf.readByte();
 		Dimension d = dimensions.get(dimension);
-		FriendlyByteBuf out = WebGenCodec.buf();
+		FriendlyByteBuf out = WebGenCodec.buf(kind == WebGenCodec.KIND_BIOMES ? 2048 : 32768);
 		out.writeByte(WebGenCodec.RESULT);
 		out.writeInt(id);
 		if (d == null || d.declined != null) {
@@ -338,38 +354,35 @@ public final class WebGenWorker {
 						WebGenCodec.readBiomeContainers(buf, neighborBiomes, slot * sectionCount, sectionCount);
 					}
 				}
-				int quartMinY = d.quartMinY;
-				int quartMaxY = d.quartMaxY;
-				int minSectionY = d.minSectionY;
-				BiomeManager biomes = new BiomeManager((qx, qy, qz) -> {
-					int cx = QuartPos.toSection(qx) - x + 1;
-					int cz = QuartPos.toSection(qz) - z + 1;
-					if (cx < 0 || cx > 2 || cz < 0 || cz > 2 || (cx == 1 && cz == 1)) {
-						return chunk.getNoiseBiome(qx, qy, qz);
+				d.currentChunk = chunk;
+				d.currentX = x;
+				d.currentZ = z;
+				d.biomes.clearPositionCache();
+				Set<Holder<Biome>> possible = d.possibleBiomes;
+				possible.clear();
+				try {
+					chunk.collectBiomesInPalette(possible);
+					for (int slot = 0; slot < 9; slot++) {
+						if (slot == 4) {
+							continue;
+						}
+						int base = slot * sectionCount;
+						for (int s = 0; s < sectionCount; s++) {
+							neighborBiomes[base + s].forEachInPalette(possible::add);
+						}
 					}
-					int clampedY = Mth.clamp(qy, quartMinY, quartMaxY);
-					int secIdx = (clampedY >> 2) - minSectionY;
-					return neighborBiomes[(cz * 3 + cx) * sectionCount + secIdx].get(qx & 3, clampedY & 3, qz & 3);
-				}, d.biomeSeed);
-				biomes.enablePositionCache();
-				Set<Holder<Biome>> possible = new ReferenceOpenHashSet<>();
-				chunk.collectBiomesInPalette(possible);
-				for (int slot = 0; slot < 9; slot++) {
-					if (slot == 4) {
-						continue;
-					}
-					int base = slot * sectionCount;
-					for (int s = 0; s < sectionCount; s++) {
-						neighborBiomes[base + s].forEachInPalette(possible::add);
-					}
+					d.generator.web263BuildTerrain(chunk, beardifier, d.randomState, d.biomes, possible, d.carverBiomeCache);
+				} finally {
+					d.currentChunk = null;
+					possible.clear();
 				}
-				d.generator.web263BuildTerrain(chunk, beardifier, d.randomState, biomes, possible, d.carverBiomeCache);
 				Heightmap.primeHeightmaps(chunk, terrainHeightmaps());
 				out.writeBoolean(true);
 				WebGenCodec.writeTerrain(out, chunk);
 			}
 		} catch (Throwable e) {
-			out = WebGenCodec.buf();
+			out.release();
+			out = WebGenCodec.buf(128);
 			out.writeByte(WebGenCodec.RESULT);
 			out.writeInt(id);
 			out.writeBoolean(false);
@@ -393,6 +406,11 @@ public final class WebGenWorker {
 		int quartMaxY;
 		PalettedContainer<Holder<Biome>>[] neighborBiomes;
 		Long2ObjectOpenHashMap<BiomeGenerationSettings> carverBiomeCache;
+		BiomeManager biomes;
+		ReferenceOpenHashSet<Holder<Biome>> possibleBiomes;
+		ProtoChunk currentChunk;
+		int currentX;
+		int currentZ;
 	}
 
 	@JSFunctor

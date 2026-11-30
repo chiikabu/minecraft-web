@@ -529,14 +529,21 @@ public final class WebWorkerServer extends MinecraftServer {
 
 	private static final class ServerProgressRelay implements LevelLoadListener {
 		private static final int RADIUS = 11;
+		private static final int DIAMETER = RADIUS * 2 + 1;
+		private static final long PROGRESS_UPDATE_INTERVAL_NANOS = 33_000_000L;
 		private final LevelLoadListener delegate;
+		private final WebLifecycleMsg.ProgressSnapshot snapshot = new WebLifecycleMsg.ProgressSnapshot();
+		private final byte[] statuses = new byte[DIAMETER * DIAMETER];
 		private ChunkLoadStatusView statusView;
 		private Stage stage = Stage.START_SERVER;
 		private int currentChunks;
 		private int totalChunks;
+		private long lastProgressSendNanos;
 
 		ServerProgressRelay(final LevelLoadListener delegate) {
 			this.delegate = delegate;
+			this.snapshot.radius = RADIUS;
+			this.snapshot.statuses = this.statuses;
 		}
 
 		void bind(final MinecraftServer server) {
@@ -581,21 +588,27 @@ public final class WebWorkerServer extends MinecraftServer {
 			if (this.statusView == null) {
 				return;
 			}
-			WebLifecycleMsg.ProgressSnapshot snapshot = new WebLifecycleMsg.ProgressSnapshot();
-			snapshot.event = event;
-			snapshot.stage = (byte)this.stage.ordinal();
-			snapshot.currentChunks = this.currentChunks;
-			snapshot.totalChunks = this.totalChunks;
-			snapshot.radius = RADIUS;
-			int diameter = RADIUS * 2 + 1;
-			snapshot.statuses = new byte[diameter * diameter];
-			for (int z = 0; z < diameter; z++) {
-				for (int x = 0; x < diameter; x++) {
+			long now = System.nanoTime();
+			if (event == WebLifecycleMsg.PROGRESS_UPDATE
+				&& this.lastProgressSendNanos != 0L
+				&& (now - this.lastProgressSendNanos) < PROGRESS_UPDATE_INTERVAL_NANOS) {
+				return;
+			}
+			this.lastProgressSendNanos = now;
+			WebLifecycleMsg.ProgressSnapshot snap = this.snapshot;
+			snap.event = event;
+			snap.stage = (byte)this.stage.ordinal();
+			snap.currentChunks = this.currentChunks;
+			snap.totalChunks = this.totalChunks;
+			byte[] grid = this.statuses;
+			for (int z = 0; z < DIAMETER; z++) {
+				int row = z * DIAMETER;
+				for (int x = 0; x < DIAMETER; x++) {
 					ChunkStatus status = this.statusView.get(x, z);
-					snapshot.statuses[z * diameter + x] = status == null ? -1 : (byte)status.getIndex();
+					grid[row + x] = status == null ? -1 : (byte)status.getIndex();
 				}
 			}
-			reply(WebLifecycleMsg.encodeProgress(snapshot));
+			reply(WebLifecycleMsg.encodeProgress(snap));
 		}
 	}
 

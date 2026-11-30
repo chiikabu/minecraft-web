@@ -214,7 +214,7 @@ public final class WebGenLane implements Web263GenOffload.Handler {
 		}
 		idleSinceMillis = 0L;
 		int id = nextId++;
-		FriendlyByteBuf buf = WebGenCodec.buf();
+		FriendlyByteBuf buf = WebGenCodec.buf(stage == ChunkStatus.BIOMES ? 128 : 4096);
 		buf.writeByte(WebGenCodec.JOB);
 		buf.writeInt(id);
 		buf.writeUtf(level.dimension().identifier().toString());
@@ -306,6 +306,7 @@ public final class WebGenLane implements Web263GenOffload.Handler {
 			} catch (Throwable e) {
 				System.out.println("[26.3-server] gen lane: bad result (" + e + "); disabling");
 				disable();
+				break;
 			}
 		}
 		long now = System.currentTimeMillis();
@@ -429,10 +430,15 @@ public final class WebGenLane implements Web263GenOffload.Handler {
 		}
 		List<Pending> orphans = new ArrayList<>(pending.values());
 		pending.clear();
+		owed.clear();
+		results.clear();
+		dimensionInits.clear();
+		dimensionsDeclined.clear();
 		for (GenWorker w : workers) {
 			w.terminated = true;
 			w.terminate();
 		}
+		workers.clear();
 		System.out.println("[26.3-server] gen lane disabled; " + orphans.size() + " stage(s) run inline");
 		for (Pending p : orphans) {
 			fallbacks++;
@@ -532,7 +538,8 @@ public final class WebGenLane implements Web263GenOffload.Handler {
 		+ "        total += parsed[k][1];"
 		+ "      }"
 		+ "    }"
-		+ "    var compact = new Uint8Array(total), outIdx = {}, pos = 0;"
+		+ "    var useSab = typeof SharedArrayBuffer === 'function' && !!self.crossOriginIsolated;"
+		+ "    var compact = useSab ? new Uint8Array(new SharedArrayBuffer(total)) : new Uint8Array(total), outIdx = {}, pos = 0;"
 		+ "    for (var j = 0; j < kept.length; j++) {"
 		+ "      var k2 = kept[j], span = parsed[k2], off = span[0], len = span[1];"
 		+ "      compact.set(u8.subarray(off, off + len), pos);"

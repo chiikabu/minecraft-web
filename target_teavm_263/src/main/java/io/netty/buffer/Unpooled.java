@@ -13,8 +13,10 @@ public final class Unpooled {
 	}
 
 	public static ByteBuf wrappedBuffer(final byte[] array, final int offset, final int length) {
-		ByteBuf buf = new ByteBuf(array);
-		return buf.slice(offset, length);
+		if (offset < 0 || length < 0 || offset > array.length - length) {
+			throw new IndexOutOfBoundsException("offset: " + offset + ", length: " + length + " (expected: 0.." + array.length + ")");
+		}
+		return length == 0 ? EMPTY_BUFFER : new ByteBuf(array, offset, length);
 	}
 
 	public static ByteBuf copiedBuffer(final byte[] array) {

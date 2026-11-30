@@ -36,9 +36,10 @@ public final class WebSimdKernels {
 
 	private static final int FLOAT_EXACT_INT_MAX = 16_777_216;
 	private static final int BEARD_KERNEL_FLOATS = 13_824;
-	private static final int PERLIN_PERM_SLOTS = 32;
+	private static final int PERLIN_PERM_SLOTS = 128;
 	private static final int LZ4_HASH_TABLE_BYTES = 4096 * 4;
 	private static final int SORT_SHRINK_THRESHOLD = 4096;
+	private static final int SORT_SHRINK_COOLDOWN = 60;
 
 	private static int simdState;
 	private static int perlinState;
@@ -88,6 +89,7 @@ public final class WebSimdKernels {
 	private static int sortScratchCap;
 	private static long sortCentroidsVertsPtr;
 	private static int sortCentroidsCap;
+	private static int sortOversizeIdleCalls;
 
 	private static long mat4ArenaPtr;
 	private static int mat4ArenaCap;
@@ -216,9 +218,23 @@ public final class WebSimdKernels {
 
 	private static void copyBytesInFast(final byte[] src, final int srcOff, final long dstPtr, final int len) {
 		int i = 0;
-		int limit = len & ~3;
+		int limit8 = len & ~7;
 		long p = dstPtr;
-		while (i < limit) {
+		while (i < limit8) {
+			int idx = srcOff + i;
+			long lo = ((long) (src[idx] & 0xFF))
+				| (((long) (src[idx + 1] & 0xFF)) << 8)
+				| (((long) (src[idx + 2] & 0xFF)) << 16)
+				| (((long) (src[idx + 3] & 0xFF)) << 24);
+			long hi = ((long) (src[idx + 4] & 0xFF))
+				| (((long) (src[idx + 5] & 0xFF)) << 8)
+				| (((long) (src[idx + 6] & 0xFF)) << 16)
+				| (((long) (src[idx + 7] & 0xFF)) << 24);
+			MemoryUtil.memPutLong(p, lo | (hi << 32));
+			p += 8L;
+			i += 8;
+		}
+		if ((len - i) >= 4) {
 			int idx = srcOff + i;
 			int word = (src[idx] & 0xFF)
 				| ((src[idx + 1] & 0xFF) << 8)
@@ -237,9 +253,25 @@ public final class WebSimdKernels {
 
 	private static void copyBytesOutFast(final long srcPtr, final byte[] dst, final int dstOff, final int len) {
 		int i = 0;
-		int limit = len & ~3;
+		int limit8 = len & ~7;
 		long p = srcPtr;
-		while (i < limit) {
+		while (i < limit8) {
+			long word = MemoryUtil.memGetLong(p);
+			int lo = (int) word;
+			int hi = (int) (word >>> 32);
+			int idx = dstOff + i;
+			dst[idx] = (byte) lo;
+			dst[idx + 1] = (byte) (lo >>> 8);
+			dst[idx + 2] = (byte) (lo >>> 16);
+			dst[idx + 3] = (byte) (lo >>> 24);
+			dst[idx + 4] = (byte) hi;
+			dst[idx + 5] = (byte) (hi >>> 8);
+			dst[idx + 6] = (byte) (hi >>> 16);
+			dst[idx + 7] = (byte) (hi >>> 24);
+			p += 8L;
+			i += 8;
+		}
+		if ((len - i) >= 4) {
 			int word = MemoryUtil.memGetInt(p);
 			int idx = dstOff + i;
 			dst[idx] = (byte) word;
@@ -912,8 +944,7 @@ public final class WebSimdKernels {
 			int cap = growCap(sortScratchCap, quadCount, 256);
 			long distBytes = align16((long) cap * 4L);
 			long orderBytes = align16((long) cap * 4L);
-			long idxBytes = align16((long) cap * 24L);
-			sortScratchPtr = MemoryUtil.nmemAlloc(distBytes + orderBytes + idxBytes);
+			sortScratchPtr = MemoryUtil.nmemAlloc(distBytes + orderBytes);
 			sortScratchCap = cap;
 		}
 	}
@@ -929,7 +960,19 @@ public final class WebSimdKernels {
 		}
 	}
 
-	private static void trimSortArenasIfOversized() {
+	private static void trimSortArenasIfOversized(final int quadCount) {
+		if (quadCount > SORT_SHRINK_THRESHOLD) {
+			sortOversizeIdleCalls = 0;
+			return;
+		}
+		if (sortCentroidsCap <= SORT_SHRINK_THRESHOLD && sortScratchCap <= SORT_SHRINK_THRESHOLD) {
+			sortOversizeIdleCalls = 0;
+			return;
+		}
+		if (++sortOversizeIdleCalls < SORT_SHRINK_COOLDOWN) {
+			return;
+		}
+		sortOversizeIdleCalls = 0;
 		if (sortCentroidsCap > SORT_SHRINK_THRESHOLD && sortCentroidsVertsPtr != MemoryUtil.NULL) {
 			MemoryUtil.nmemFree(sortCentroidsVertsPtr);
 			sortCentroidsVertsPtr = MemoryUtil.NULL;
@@ -940,6 +983,25 @@ public final class WebSimdKernels {
 			sortScratchPtr = MemoryUtil.NULL;
 			sortScratchCap = 0;
 		}
+	}
+
+	public static void releaseTransientArenas() {
+		if (perlinOutPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(perlinOutPtr); perlinOutPtr = MemoryUtil.NULL; perlinOutCap = 0; }
+		if (lz4SrcPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(lz4SrcPtr); lz4SrcPtr = MemoryUtil.NULL; lz4SrcCap = 0; }
+		if (lz4DstPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(lz4DstPtr); lz4DstPtr = MemoryUtil.NULL; lz4DstCap = 0; }
+		if (aquiferCellPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(aquiferCellPtr); aquiferCellPtr = MemoryUtil.NULL; aquiferCellCap = 0; }
+		if (aquiferQueryPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(aquiferQueryPtr); aquiferQueryPtr = MemoryUtil.NULL; aquiferQueryCap = 0; }
+		if (aquiferOutPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(aquiferOutPtr); aquiferOutPtr = MemoryUtil.NULL; aquiferOutCap = 0; }
+		if (beardRigidsPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(beardRigidsPtr); beardRigidsPtr = MemoryUtil.NULL; beardRigidsCap = 0; }
+		if (beardJunctionsPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(beardJunctionsPtr); beardJunctionsPtr = MemoryUtil.NULL; beardJunctionsCap = 0; }
+		if (beardOutPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(beardOutPtr); beardOutPtr = MemoryUtil.NULL; beardOutCap = 0; }
+		if (biomeArenaPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(biomeArenaPtr); biomeArenaPtr = MemoryUtil.NULL; biomeArenaCap = 0; }
+		if (cullBoxesPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(cullBoxesPtr); cullBoxesPtr = MemoryUtil.NULL; cullBoxesCap = 0; }
+		if (cullMaskPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(cullMaskPtr); cullMaskPtr = MemoryUtil.NULL; cullMaskWordsCap = 0; }
+		if (sortScratchPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(sortScratchPtr); sortScratchPtr = MemoryUtil.NULL; sortScratchCap = 0; }
+		if (sortCentroidsVertsPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(sortCentroidsVertsPtr); sortCentroidsVertsPtr = MemoryUtil.NULL; sortCentroidsCap = 0; }
+		sortOversizeIdleCalls = 0;
+		if (mat4ArenaPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(mat4ArenaPtr); mat4ArenaPtr = MemoryUtil.NULL; mat4ArenaCap = 0; }
 	}
 
 	private static void packCentroids(final CompactVectorArray centroids, final int quadCount) {
@@ -981,15 +1043,13 @@ public final class WebSimdKernels {
 		}
 		ensureSortScratch(quadCount);
 		long distBytes = align16((long) sortScratchCap * 4L);
-		long orderBytes = align16((long) sortScratchCap * 4L);
 		long distPtr = sortScratchPtr;
 		long orderPtr = distPtr + distBytes;
-		long idxPtr = orderPtr + orderBytes;
 
 		jsSortTranslucentQuads(
 			(int) vertsAddr, quadCount,
 			camX, camY, camZ,
-			(int) distPtr, (int) orderPtr, (int) idxPtr
+			(int) distPtr, (int) orderPtr, 0
 		);
 
 		int[] order = new int[quadCount];
@@ -998,7 +1058,7 @@ public final class WebSimdKernels {
 			order[i] = MemoryUtil.memGetInt(p);
 			p += 4L;
 		}
-		trimSortArenasIfOversized();
+		trimSortArenasIfOversized(quadCount);
 		return order;
 	}
 
@@ -1018,15 +1078,13 @@ public final class WebSimdKernels {
 		packCentroids(centroids, quadCount);
 
 		long distBytes = align16((long) sortScratchCap * 4L);
-		long orderBytes = align16((long) sortScratchCap * 4L);
 		long distPtr = sortScratchPtr;
 		long orderPtr = distPtr + distBytes;
-		long idxPtr = orderPtr + orderBytes;
 
 		jsSortTranslucentQuads(
 			(int) sortCentroidsVertsPtr, quadCount,
 			camX, camY, camZ,
-			(int) distPtr, (int) orderPtr, (int) idxPtr
+			(int) distPtr, (int) orderPtr, 0
 		);
 
 		int[] order = new int[quadCount];
@@ -1035,7 +1093,7 @@ public final class WebSimdKernels {
 			order[i] = MemoryUtil.memGetInt(p);
 			p += 4L;
 		}
-		trimSortArenasIfOversized();
+		trimSortArenasIfOversized(quadCount);
 		return order;
 	}
 
@@ -1057,10 +1115,8 @@ public final class WebSimdKernels {
 		packCentroids(centroids, quadCount);
 
 		long distBytes = align16((long) sortScratchCap * 4L);
-		long orderBytes = align16((long) sortScratchCap * 4L);
 		long distPtr = sortScratchPtr;
 		long orderPtr = distPtr + distBytes;
-		long scratchIdxPtr = orderPtr + orderBytes;
 
 		ByteBufferBuilder.Result result;
 		IndexType indexType = state.indexType();
@@ -1076,7 +1132,7 @@ public final class WebSimdKernels {
 			jsSortTranslucentQuads(
 				(int) sortCentroidsVertsPtr, quadCount,
 				camX, camY, camZ,
-				(int) distPtr, (int) orderPtr, (int) scratchIdxPtr
+				(int) distPtr, (int) orderPtr, 0
 			);
 			long outPtr = target.reserve(quadCount * 6 * 2);
 			long op = orderPtr;
@@ -1094,7 +1150,7 @@ public final class WebSimdKernels {
 			}
 			result = target.build();
 		}
-		trimSortArenasIfOversized();
+		trimSortArenasIfOversized(quadCount);
 		return result;
 	}
 
@@ -1119,7 +1175,7 @@ public final class WebSimdKernels {
 			camX, camY, camZ,
 			(int) distPtr, (int) orderPtr, (int) outIndicesPtr
 		);
-		trimSortArenasIfOversized();
+		trimSortArenasIfOversized(quadCount);
 		return true;
 	}
 
@@ -1286,7 +1342,11 @@ public final class WebSimdKernels {
 
 	@JSBody(
 		params = {"seedLo", "seedHi", "coordsPtr", "count", "outQuartPtr"},
-		script = "var seed = (BigInt(seedHi | 0) << globalThis.__mcSimdBi32) | BigInt(seedLo >>> 0); globalThis.__mcSimdEx.simd_biome_fiddle_batch(seed, coordsPtr >>> 0, count | 0, outQuartPtr >>> 0);"
+		script = "var G = globalThis, lo = seedLo | 0, hi = seedHi | 0;"
+			+ " var seed = (G.__mcSimdSeedLo === lo && G.__mcSimdSeedHi === hi && G.__mcSimdSeedBi !== undefined)"
+			+ " ? G.__mcSimdSeedBi"
+			+ " : (G.__mcSimdSeedLo = lo, G.__mcSimdSeedHi = hi, G.__mcSimdSeedBi = (BigInt(hi) << G.__mcSimdBi32) | BigInt(lo >>> 0));"
+			+ " G.__mcSimdEx.simd_biome_fiddle_batch(seed, coordsPtr >>> 0, count | 0, outQuartPtr >>> 0);"
 	)
 	private static native void jsBiomeFiddleBatch(
 		int seedLo, int seedHi,

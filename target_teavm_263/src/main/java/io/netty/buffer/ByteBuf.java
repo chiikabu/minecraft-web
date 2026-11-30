@@ -42,6 +42,17 @@ public class ByteBuf implements io.netty.util.ReferenceCounted, Comparable<ByteB
 		this.writerIndex = array.length;
 	}
 
+	ByteBuf(final byte[] array, final int offset, final int length) {
+		this.root = this;
+		this.parent = null;
+		this.array = array;
+		this.offset = offset;
+		this.cap = length;
+		this.growable = false;
+		this.maxCapacity = length;
+		this.writerIndex = length;
+	}
+
 	ByteBuf(final byte[] array, final boolean growable, final int maxCapacity) {
 		this.root = this;
 		this.parent = null;
