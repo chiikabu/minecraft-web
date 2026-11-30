@@ -93,6 +93,7 @@ relays.local.txt
 /port263/java/net/minecraft/client/particle/QuadParticleGroup.java
 /port263/java/net/minecraft/client/renderer/GameRenderer.java
 /port263/java/net/minecraft/client/renderer/LevelRenderer.java
+/port263/java/net/minecraft/client/renderer/SectionBufferBuilderPack.java
 /port263/java/net/minecraft/client/renderer/SectionOcclusionGraph.java
 /port263/java/net/minecraft/client/renderer/StagedVertexBuffer.java
 /port263/java/net/minecraft/client/renderer/SubmitNodeStorage.java

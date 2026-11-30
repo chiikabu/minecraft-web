@@ -75,7 +75,7 @@
       "sha256": "2037be378980d3ba9333e97955f3b2cde392aa124d04ca73ce2eee6657199297"
     }
   ],
-  "jar_sources": 183,
+  "jar_sources": 184,
   "compiler": {
     "repository": "https://github.com/Eaglercraft-TeaVM-Fork/eagler-teavm.git",
     "commit": "c0bac887ae63dba929ca546f07394eca3bd09b80",
@@ -551,7 +551,7 @@
         {
           "path": "port263/java/net/minecraft/client/Minecraft.java",
           "edits": "port263/net/minecraft/client/Minecraft.json",
-          "sha256": "9178ee02c7e51596cd0ae8ac8554f633ec35f88687a0f4486fb2afa67c7d9a50"
+          "sha256": "58d134ef278facb23acae4dae915268699994b87a577d6bd9fc33ea41fe5b85b"
         }
       ]
     },
@@ -1037,7 +1037,7 @@
         {
           "path": "port263/java/net/minecraft/client/multiplayer/ClientLevel.java",
           "edits": "port263/net/minecraft/client/multiplayer/ClientLevel.json",
-          "sha256": "769c5182978cf43117269820cb08120f9e9c090c1f17bb158cbfe5b845e9b156"
+          "sha256": "32342a1436adff273993eb44c6c6418fa0149287bcf4c6fb80f7293b45be4ae1"
         }
       ]
     },
@@ -1220,6 +1220,17 @@
           "path": "target_teavm_263/src/main/java/net/minecraft/client/renderer/PlayerSkinRenderCache.java",
           "edits": "twins/net/minecraft/client/renderer/PlayerSkinRenderCache.json",
           "sha256": "63920029b3ca1078ae9b763d211cbc929f6faeeb35b1a18ba53b5b954b0cf29a"
+        }
+      ]
+    },
+    "net/minecraft/client/renderer/SectionBufferBuilderPack": {
+      "raw": "35922d9b703eaa1296e0b366ee2d5bd59dbbbafc7cac570d4abf6e88cbe626d6",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "port263/java/net/minecraft/client/renderer/SectionBufferBuilderPack.java",
+          "edits": "port263/net/minecraft/client/renderer/SectionBufferBuilderPack.json",
+          "sha256": "702ccdbf0a634c47a10294e7aa74cd22d66f2ac51e202e93ff109e5a0b060b8e"
         }
       ]
     },
@@ -1416,7 +1427,7 @@
         {
           "path": "port263/java/net/minecraft/client/renderer/entity/EntityRenderDispatcher.java",
           "edits": "port263/net/minecraft/client/renderer/entity/EntityRenderDispatcher.json",
-          "sha256": "815e986aae0f5b520cd78ae73cd3bea02136a5f975b398bbc17c592e4dd5e4ea"
+          "sha256": "7308977005f7b599734da6554b7567ff2c13772955372e0a2b9035acb54119bc"
         }
       ]
     },
@@ -1524,7 +1535,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/renderer/texture/CubeMapTexture.java",
           "edits": "twins/net/minecraft/client/renderer/texture/CubeMapTexture.json",
-          "sha256": "9acf19895e6d2c0fa8a2cf6240904f6c880d81b9250046b9ecf8e42072f7423d"
+          "sha256": "ad0ee0a56b3aa1be1b8d179c788f9be3bef04016e775d64f7e1e7bfbbbe951d6"
         }
       ]
     },
@@ -1544,7 +1555,7 @@
         {
           "path": "port263/java/net/minecraft/client/renderer/texture/SpriteContents.java",
           "edits": "port263/net/minecraft/client/renderer/texture/SpriteContents.json",
-          "sha256": "ea6767dd8623cb0fe34cf5f23b2aaae8be98adf9226b7aa0821022a62b121b89"
+          "sha256": "633eb44465230bad57a38124784458e6cb56d1974aa92c2f7bba8eac180e24de"
         }
       ]
     },
@@ -1554,7 +1565,7 @@
         {
           "path": "port263/java/net/minecraft/client/renderer/texture/TextureAtlas.java",
           "edits": "port263/net/minecraft/client/renderer/texture/TextureAtlas.json",
-          "sha256": "bf4daf3f632b940d1e2a30026285076f4826728cc7229033e744aaf5c5ed69f7"
+          "sha256": "d271bb682a10f859afeac72ec3f28818e33e1ce3a29ef5a49fe561fd5309d4de"
         }
       ]
     },
@@ -1605,7 +1616,7 @@
         {
           "path": "port263/java/net/minecraft/client/resources/model/ModelManager.java",
           "edits": "port263/net/minecraft/client/resources/model/ModelManager.json",
-          "sha256": "b15e581de3b6e4a9ddd47b05918caac3d066892836bb273d4c0fb0bea6addcdd"
+          "sha256": "65450c54e1ec4296e020e4f53e1f8ce07ab08d354b564a289f25b5d2a525db21"
         }
       ]
     },

@@ -98,7 +98,7 @@ public class WebMain {
 		System.setProperty(Credits.open(16150, 30252, 50378, 23864, 65121, 56953, 20163, 9233, 4513, 32803, 63638, 55468, 13928, 63354, 22928, 47281, 34039, 2192, 25633, 23918, 62245, 16541), "true");
 		System.setProperty("java.awt.headless", "true");
 		final boolean constrainedMemory = lowRamOrWeakGpu();
-		System.setProperty("web263.stagingBufferSize", constrainedMemory ? "8388608" : "33554432");
+		System.setProperty("web263.stagingBufferSize", "8388608");
 		System.setProperty("web263.vertexHeapSize", constrainedMemory ? "16777216" : "33554432");
 		System.setProperty("web263.indexHeapSize", constrainedMemory ? "4194304" : "8388608");
 		System.setProperty("web263.skipMapErrorDrain", "true");

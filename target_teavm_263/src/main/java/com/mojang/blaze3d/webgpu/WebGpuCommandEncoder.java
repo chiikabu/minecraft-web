@@ -941,8 +941,8 @@ final class WebGpuTransientMemory implements TransientMemory {
 			s.offsets[i] = 0;
 			s.flushedOffsets[i] = 0;
 		}
-		for (int i = count - 1; i > 0; i--) {
-			if (frame - s.lastUsed[i] > IDLE_FRAMES) {
+		for (int i = count - 1; i >= 0; i--) {
+			if ((i > 0 || s.blocks.get(0).size() > BLOCK) && frame - s.lastUsed[i] > IDLE_FRAMES) {
 				WebGpuBuffer b = s.blocks.remove(i);
 				int tail = s.blocks.size() - i;
 				if (tail > 0) {
