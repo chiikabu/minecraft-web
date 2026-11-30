@@ -531,6 +531,7 @@ final class WebGpuCommandEncoder implements CommandEncoderBackend {
 		if (len <= 0) {
 			return;
 		}
+		dst.writeGen++;
 		if (src.cpu != 0) {
 			if (dst.handle == null) {
 				if (dst.cpu != 0) {
@@ -1487,6 +1488,8 @@ final class WebGpuRenderPass implements RenderPassBackend {
 		}
 		java.util.Arrays.fill(this.vertexBuffers, null);
 		java.util.Arrays.fill(this.stagedUniformBufs, null);
+		java.util.Arrays.fill(this.lastHookStagedBuf, null);
+		java.util.Arrays.fill(this.lastHookStagedFrame, -1);
 		java.util.Arrays.fill(this.deferredColorViews, null);
 		this.deferredLabel = null;
 		this.passLabel = "";
@@ -1791,6 +1794,14 @@ final class WebGpuRenderPass implements RenderPassBackend {
 		return mask;
 	}
 
+	private final int[] lastHookSrcJsId = new int[3];
+	private final int[] lastHookSrcOff = new int[3];
+	private final int[] lastHookSrcLen = new int[3];
+	private final int[] lastHookSrcGen = new int[3];
+	private final int[] lastHookStagedFrame = new int[] { -1, -1, -1 };
+	private final int[] lastHookStagedOff = new int[3];
+	private final WebGpuBuffer[] lastHookStagedBuf = new WebGpuBuffer[3];
+
 	private void fillHookUbo(int slot, int uniformIndex) {
 		GpuBufferSlice s = bufferSlice(uniformIndex);
 		if (s != null) {
@@ -1798,10 +1809,29 @@ final class WebGpuRenderPass implements RenderPassBackend {
 			int off = (int) s.offset();
 			int len = (int) s.length();
 			if (!isUniformAligned(off) && (b.cpu != 0 || b.shadow != null)) {
-				WebGpuTransientMemory.Region r = encoder.stageUniformSlice(b, off, len, uniformAlignment);
-				b = r.block();
-				off = r.offset();
-				hookStagedAnyUbo = true;
+				int frame = encoder.frameIndex;
+				WebGpuBuffer cached = lastHookStagedBuf[slot];
+				if (cached != null && !cached.isClosed()
+					&& lastHookStagedFrame[slot] == frame
+					&& lastHookSrcJsId[slot] == b.jsId
+					&& lastHookSrcOff[slot] == off
+					&& lastHookSrcLen[slot] == len
+					&& lastHookSrcGen[slot] == b.writeGen) {
+					b = cached;
+					off = lastHookStagedOff[slot];
+				} else {
+					WebGpuTransientMemory.Region r = encoder.stageUniformSlice(b, off, len, uniformAlignment);
+					lastHookSrcJsId[slot] = b.jsId;
+					lastHookSrcOff[slot] = off;
+					lastHookSrcLen[slot] = len;
+					lastHookSrcGen[slot] = b.writeGen;
+					lastHookStagedFrame[slot] = frame;
+					lastHookStagedBuf[slot] = r.block();
+					lastHookStagedOff[slot] = r.offset();
+					b = r.block();
+					off = r.offset();
+					hookStagedAnyUbo = true;
+				}
 			}
 			b.lastReadFrame = encoder.frameIndex;
 			b.boundInGroup = true;
@@ -1815,8 +1845,11 @@ final class WebGpuRenderPass implements RenderPassBackend {
 		}
 	}
 
-	private void emitPendingVertexBuffers() {
+	private void emitPendingVertexBuffers(int excludeSlot) {
 		int vbMask = vbPendingMask & pipeline.slotMask;
+		if (excludeSlot >= 0 && excludeSlot < 16) {
+			vbMask &= ~(1 << excludeSlot);
+		}
 		if (vbMask != 0) {
 			while (vbMask != 0) {
 				int slot = Integer.numberOfTrailingZeros(vbMask);
@@ -1876,9 +1909,9 @@ final class WebGpuRenderPass implements RenderPassBackend {
 			if (hookCacheValid && !bindingsDirty && pass != null
 				&& hook == lastHook && hookVersion == lastHookVersion
 				&& WebGpuIds.closeGeneration == lastHookCloseGen) {
-				emitPendingVertexBuffers();
 				int constVbId = hookConstVbId;
 				int constVbSlot = hookConstVbSlot;
+				emitPendingVertexBuffers(constVbId > 0 ? constVbSlot : -1);
 				if (constVbId > 0 && constVbSlot >= 0 && constVbSlot < 16) {
 					if (boundVbId[constVbSlot] != constVbId || boundVbOff[constVbSlot] != 0 || boundVbLen[constVbSlot] != 0) {
 						cmd4(WebGpuNatives.CMD_VERTEX_BUFFER, constVbSlot, constVbId, 0, 0);
@@ -1983,9 +2016,9 @@ final class WebGpuRenderPass implements RenderPassBackend {
 					offsets[1] = dyn1;
 				}
 				emitBindGroupById(packBgId, dynCount);
-				emitPendingVertexBuffers();
 				int constVbId = hookOutResult[4];
 				int constVbSlot = hookOutResult[5];
+				emitPendingVertexBuffers(constVbId > 0 ? constVbSlot : -1);
 				if (constVbId > 0 && constVbSlot >= 0 && constVbSlot < 16) {
 					if (boundVbId[constVbSlot] != constVbId || boundVbOff[constVbSlot] != 0 || boundVbLen[constVbSlot] != 0) {
 						cmd4(WebGpuNatives.CMD_VERTEX_BUFFER, constVbSlot, constVbId, 0, 0);
@@ -2041,7 +2074,7 @@ final class WebGpuRenderPass implements RenderPassBackend {
 			bindGroup(v);
 			bindingsDirty = false;
 		}
-		emitPendingVertexBuffers();
+		emitPendingVertexBuffers(-1);
 		if (type != null && indexDirty && indexBuffer instanceof WebGpuBuffer ib && ib.jsId != 0) {
 			cmd4(WebGpuNatives.CMD_INDEX_BUFFER, ib.jsId, type == IndexType.INT ? 1 : 0, 0, (int) ib.size() & ~1);
 			ib.lastReadFrame = encoder.frameIndex;

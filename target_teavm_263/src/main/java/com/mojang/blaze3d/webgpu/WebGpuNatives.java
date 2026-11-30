@@ -285,6 +285,9 @@ public final class WebGpuNatives {
 	@JSBody(params = {}, script = "return window.__mcgpu ? window.__mcgpu.errors : 0;")
 	static native int errorCount();
 
+	@JSBody(params = {}, script = "var s = window.__minecraftWebGpuState || ''; if (s.indexOf('lost') === 0) { return -1; } return window.__mcgpu ? window.__mcgpu.errors : 0;")
+	static native int healthFlags();
+
 	@JSBody(params = {}, script = "return window.__mcgpu ? window.__mcgpu.lastError : '';")
 	static native String lastError();
 
@@ -470,6 +473,9 @@ public final class WebGpuNatives {
 
 	@JSBody(params = {"handle"}, script = "if (window.__mcgpu) { window.__mcgpu.destroyPackObj(handle); }")
 	static native void destroyPackObj(int handle);
+
+	@JSBody(params = {"handle"}, script = "return !!(handle > 0 && window.__mcgpu && window.__mcgpu.handleAlive(handle));")
+	static native boolean packHandleAlive(int handle);
 
 	@JSBody(params = {"wgsl", "label"}, script = "return window.__mcgpu ? window.__mcgpu.packShaderModule(wgsl, label) : 0;")
 	static native int packShaderModule(String wgsl, String label);
@@ -963,6 +969,11 @@ public final class WebGpuNatives {
 		+ "  if (G.enc) { G.submitArr[0] = G.enc.finish(); G.dev.queue.submit(G.submitArr); G.submitArr[0] = null; G.enc = null; }\n"
 		+ "  G.frames++;\n"
 		+ "  G.clearSlot = 0;\n"
+		+ "  if (G.clearColorPool) { for (var ci = 0; ci < G.clearColorPool.length; ci++) { if (G.clearColorPool[ci]) { G.clearColorPool[ci].colorAttachments[0].view = null; } } }\n"
+		+ "  if (G.clearDepthPool) { for (var di2 = 0; di2 < G.clearDepthPool.length; di2++) { if (G.clearDepthPool[di2]) { G.clearDepthPool[di2].depthStencilAttachment.view = null; } } }\n"
+		+ "  if (G.clearCdPool) { for (var cdi = 0; cdi < G.clearCdPool.length; cdi++) { if (G.clearCdPool[cdi]) { G.clearCdPool[cdi].colorAttachments[0].view = null; G.clearCdPool[cdi].depthStencilAttachment.view = null; } } }\n"
+		+ "  if (G.clearRegDesc) { G.clearRegDesc.colorAttachments[0].view = null; }\n"
+		+ "  if (G.clearRegDepthDesc) { G.clearRegDepthDesc.colorAttachments[0].view = null; G.clearRegDepthDesc.depthStencilAttachment.view = null; }\n"
 		+ "  if (G.dropIds.length) {\n"
 		+ "    for (var di = 0; di < G.dropIds.length; di++) {\n"
 		+ "      var id = G.dropIds[di], ro = G.reg[id];\n"
@@ -1153,17 +1164,26 @@ public final class WebGpuNatives {
 		+ "  return w;\n"
 		+ "};\n"
 		+ "G.mipView = function (tex, m) { var c = tex.__mipViews || (tex.__mipViews = []); return c[m] || (c[m] = tex.createView({ dimension: '2d', baseMipLevel: m, mipLevelCount: 1, baseArrayLayer: 0, arrayLayerCount: 1 })); };\n"
+		+ "G.clearColorPool = []; G.clearDepthPool = []; G.clearCdPool = []; G.clearRegDesc = { colorAttachments: [{ view: null, loadOp: 'load', storeOp: 'store' }] }; G.clearRegDepthDesc = { colorAttachments: [{ view: null, loadOp: 'load', storeOp: 'store' }], depthStencilAttachment: { view: null, depthLoadOp: 'load', depthStoreOp: 'store' } };\n"
 		+ "G.clearColor = function (tex, r, g, b, a) {\n"
 		+ "  if (G.pass) { G.passEnd(); }\n"
 		+ "  for (var m = 0; m < tex.mipLevelCount; m++) {\n"
-		+ "    var p = G.encoder().beginRenderPass({ colorAttachments: [{ view: G.mipView(tex, m), loadOp: 'clear', storeOp: 'store', clearValue: { r: r, g: g, b: b, a: a } }] });\n"
+		+ "    var desc = G.clearColorPool[m];\n"
+		+ "    if (!desc) { desc = G.clearColorPool[m] = { colorAttachments: [{ view: null, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] }; }\n"
+		+ "    var att = desc.colorAttachments[0], cv = att.clearValue;\n"
+		+ "    att.view = G.mipView(tex, m); cv.r = r; cv.g = g; cv.b = b; cv.a = a;\n"
+		+ "    var p = G.encoder().beginRenderPass(desc);\n"
 		+ "    p.end();\n"
 		+ "  }\n"
 		+ "};\n"
 		+ "G.clearDepth = function (tex, depth) {\n"
 		+ "  if (G.pass) { G.passEnd(); }\n"
 		+ "  for (var m = 0; m < tex.mipLevelCount; m++) {\n"
-		+ "    var p = G.encoder().beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: G.mipView(tex, m), depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: depth } });\n"
+		+ "    var desc = G.clearDepthPool[m];\n"
+		+ "    if (!desc) { desc = G.clearDepthPool[m] = { colorAttachments: [], depthStencilAttachment: { view: null, depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 0 } }; }\n"
+		+ "    var da = desc.depthStencilAttachment;\n"
+		+ "    da.view = G.mipView(tex, m); da.depthClearValue = depth;\n"
+		+ "    var p = G.encoder().beginRenderPass(desc);\n"
 		+ "    p.end();\n"
 		+ "  }\n"
 		+ "};\n"
@@ -1175,10 +1195,12 @@ public final class WebGpuNatives {
 		+ "    return;\n"
 		+ "  }\n"
 		+ "  for (var m = 0; m < tex.mipLevelCount; m++) {\n"
-		+ "    var p = G.encoder().beginRenderPass({\n"
-		+ "      colorAttachments: [{ view: G.mipView(tex, m), loadOp: 'clear', storeOp: 'store', clearValue: { r: r, g: g, b: b, a: a } }],\n"
-		+ "      depthStencilAttachment: { view: G.mipView(depthTex, m), depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: depth }\n"
-		+ "    });\n"
+		+ "    var desc = G.clearCdPool[m];\n"
+		+ "    if (!desc) { desc = G.clearCdPool[m] = { colorAttachments: [{ view: null, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }], depthStencilAttachment: { view: null, depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 0 } }; }\n"
+		+ "    var att = desc.colorAttachments[0], cv = att.clearValue, da = desc.depthStencilAttachment;\n"
+		+ "    att.view = G.mipView(tex, m); cv.r = r; cv.g = g; cv.b = b; cv.a = a;\n"
+		+ "    da.view = G.mipView(depthTex, m); da.depthClearValue = depth;\n"
+		+ "    var p = G.encoder().beginRenderPass(desc);\n"
 		+ "    p.end();\n"
 		+ "  }\n"
 		+ "};\n"
@@ -1222,8 +1244,15 @@ public final class WebGpuNatives {
 		+ "    bg = G.dev.createBindGroup({ layout: st.bgl, entries: [{ binding: 0, resource: { buffer: ub, offset: 0, size: 32 } }] });\n"
 		+ "    G.clearDyn[0] = 0;\n"
 		+ "  }\n"
-		+ "  var d = { colorAttachments: [{ view: G.mipView(tex, mip), loadOp: 'load', storeOp: 'store' }] };\n"
-		+ "  if (depthTex) { d.depthStencilAttachment = { view: G.mipView(depthTex, mip), depthLoadOp: 'load', depthStoreOp: 'store' }; }\n"
+		+ "  var d;\n"
+		+ "  if (depthTex) {\n"
+		+ "    d = G.clearRegDepthDesc;\n"
+		+ "    d.colorAttachments[0].view = G.mipView(tex, mip);\n"
+		+ "    d.depthStencilAttachment.view = G.mipView(depthTex, mip);\n"
+		+ "  } else {\n"
+		+ "    d = G.clearRegDesc;\n"
+		+ "    d.colorAttachments[0].view = G.mipView(tex, mip);\n"
+		+ "  }\n"
 		+ "  var p = G.encoder().beginRenderPass(d);\n"
 		+ "  p.setScissorRect(sx, top, sw, sh); p.setPipeline(st.pipeline); p.setBindGroup(0, bg, G.clearDyn, 0, 1); p.draw(3, 1, 0, 0); p.end();\n"
 		+ "};\n"
@@ -1403,6 +1432,10 @@ public final class WebGpuNatives {
 		+ "  G.packSamplers[key] = id;\n"
 		+ "  return id;\n"
 		+ "};\n"
+		+ "G.handleAlive = function (handle) {\n"
+		+ "  var o = handle > 0 ? G.reg[handle] : null;\n"
+		+ "  return !!(o && !o.__dropped);\n"
+		+ "};\n"
 		+ "G.destroyPackObj = function (handle) {\n"
 		+ "  if (!handle || handle <= 0) { return; }\n"
 		+ "  var o = G.reg[handle];\n"
@@ -1411,6 +1444,7 @@ public final class WebGpuNatives {
 		+ "  o.__dropped = true;\n"
 		+ "  if (o.__packLayout && o.__cacheKey && G.packLayouts[o.__cacheKey] === handle) { delete G.packLayouts[o.__cacheKey]; }\n"
 		+ "  G.onDropId(handle);\n"
+		+ "  o.__dropEvicted = true;\n"
 		+ "  G.onDestroy(o);\n"
 		+ "  o.__evicted = true;\n"
 		+ "  G.dropIds.push(handle);\n"
@@ -1528,7 +1562,7 @@ public final class WebGpuNatives {
 		+ "      entries.push({ binding: binding, resource: obj });\n"
 		+ "    }\n"
 		+ "  }\n"
-		+ "  var hasScope = typeof G.dev.pushErrorScope === 'function';\n"
+		+ "  var hasScope = !!(G.tracing && typeof G.dev.pushErrorScope === 'function');\n"
 		+ "  if (hasScope) { G.dev.pushErrorScope('validation'); }\n"
 		+ "  var g = null;\n"
 		+ "  try { g = G.dev.createBindGroup({ layout: bgl, entries: entries }); } catch (e2) { console.warn('[webgpu-pack] bindGroup exception: ' + e2); g = null; }\n"

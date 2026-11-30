@@ -1456,10 +1456,60 @@ public final class GlApi {
 		if (DEBUG_GL_ERRORS) probe("glTexStorage2D(" + width + "x" + height + ", levels=" + levels + ", internal=" + internalFormat + ")");
 	}
 
+	@JSBody(params = {"gl", "target", "level", "internalformat", "width", "height", "border", "format", "type", "srcAddress"}, script =
+		"var m = globalThis.__teavmMemory.buffer;"
+		+ " if (gl.__web263U8Buffer !== m) { gl.__web263U8Buffer = m; gl.__web263U8 = new Uint8Array(m); gl.__web263I8 = null; gl.__web263U16 = null; gl.__web263I16 = null; gl.__web263U32 = null; gl.__web263I32 = null; gl.__web263F32 = null; }"
+		+ " var v, off = srcAddress >>> 0;"
+		+ " if (type === 5121) { v = gl.__web263U8; }"
+		+ " else if (type === 5120) { v = gl.__web263I8 || (gl.__web263I8 = new Int8Array(m)); }"
+		+ " else if (type === 5122) { v = gl.__web263I16 || (gl.__web263I16 = new Int16Array(m)); off >>>= 1; }"
+		+ " else if (type === 5123 || type === 5131 || type === 33635 || type === 32819 || type === 32820) { v = gl.__web263U16 || (gl.__web263U16 = new Uint16Array(m)); off >>>= 1; }"
+		+ " else if (type === 5124) { v = gl.__web263I32 || (gl.__web263I32 = new Int32Array(m)); off >>>= 2; }"
+		+ " else if (type === 5125 || type === 33640 || type === 34042 || type === 35899 || type === 35902) { v = gl.__web263U32 || (gl.__web263U32 = new Uint32Array(m)); off >>>= 2; }"
+		+ " else if (type === 5126) { v = gl.__web263F32 || (gl.__web263F32 = new Float32Array(m)); off >>>= 2; }"
+		+ " else { return false; }"
+		+ " gl.texImage2D(target, level, internalformat, width, height, border, format, type, v, off);"
+		+ " return true;")
+	private static native boolean jsTexImage2DLinear(WebGL2RenderingContext gl, int target, int level, int internalformat, int width, int height, int border, int format, int type, int srcAddress);
+
+	@JSBody(params = {"gl", "target", "level", "xoffset", "yoffset", "width", "height", "format", "type", "srcAddress"}, script =
+		"var m = globalThis.__teavmMemory.buffer;"
+		+ " if (gl.__web263U8Buffer !== m) { gl.__web263U8Buffer = m; gl.__web263U8 = new Uint8Array(m); gl.__web263I8 = null; gl.__web263U16 = null; gl.__web263I16 = null; gl.__web263U32 = null; gl.__web263I32 = null; gl.__web263F32 = null; }"
+		+ " var v, off = srcAddress >>> 0;"
+		+ " if (type === 5121) { v = gl.__web263U8; }"
+		+ " else if (type === 5120) { v = gl.__web263I8 || (gl.__web263I8 = new Int8Array(m)); }"
+		+ " else if (type === 5122) { v = gl.__web263I16 || (gl.__web263I16 = new Int16Array(m)); off >>>= 1; }"
+		+ " else if (type === 5123 || type === 5131 || type === 33635 || type === 32819 || type === 32820) { v = gl.__web263U16 || (gl.__web263U16 = new Uint16Array(m)); off >>>= 1; }"
+		+ " else if (type === 5124) { v = gl.__web263I32 || (gl.__web263I32 = new Int32Array(m)); off >>>= 2; }"
+		+ " else if (type === 5125 || type === 33640 || type === 34042 || type === 35899 || type === 35902) { v = gl.__web263U32 || (gl.__web263U32 = new Uint32Array(m)); off >>>= 2; }"
+		+ " else if (type === 5126) { v = gl.__web263F32 || (gl.__web263F32 = new Float32Array(m)); off >>>= 2; }"
+		+ " else { return false; }"
+		+ " gl.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, v, off);"
+		+ " return true;")
+	private static native boolean jsTexSubImage2DLinear(WebGL2RenderingContext gl, int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, int srcAddress);
+
+	private static boolean isAlignedForGlType(final long address, final int type) {
+		return switch (type) {
+			case 5121, 5120 -> true;
+			case 5122, 5123, 5131, 33635, 32819, 32820 -> (address & 1L) == 0L;
+			case 5124, 5125, 5126, 33640, 34042, 35899, 35902 -> (address & 3L) == 0L;
+			default -> false;
+		};
+	}
+
 	public static void glTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, ByteBuffer pixels) {
 		if (target == 32868) {
 			proxyProbeWidth = width;
 			return;
+		}
+		if (pixels != null) {
+			long addr = org.lwjgl.system.MemoryUtil.memLinearAddress(pixels);
+			if (addr >= 0L && isAlignedForGlType(addr, type)
+				&& jsTexImage2DLinear(gl, target, level, internalformat, width, height, border, format, type, (int) addr)) {
+				churnViewUploads++;
+				if (DEBUG_GL_ERRORS) probe("glTexImage2D(" + width + "x" + height + ", internal=" + internalformat + ", format=" + format + ", type=" + type + ")");
+				return;
+			}
 		}
 		gl.texImage2D(target, level, internalformat, width, height, border, format, type, pixels == null ? null : copyToJsPixels(pixels, type));
 		if (DEBUG_GL_ERRORS) probe("glTexImage2D(" + width + "x" + height + ", internal=" + internalformat + ", format=" + format + ", type=" + type + ")");
@@ -1471,6 +1521,15 @@ public final class GlApi {
 		gl.texImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels == null ? null : copyToJsPixels(pixels, type));
 	}
 	public static void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, ByteBuffer pixels) {
+		if (pixels != null) {
+			long addr = org.lwjgl.system.MemoryUtil.memLinearAddress(pixels);
+			if (addr >= 0L && isAlignedForGlType(addr, type)
+				&& jsTexSubImage2DLinear(gl, target, level, xoffset, yoffset, width, height, format, type, (int) addr)) {
+				churnViewUploads++;
+				if (DEBUG_GL_ERRORS) probe("glTexSubImage2D(ByteBuffer)");
+				return;
+			}
+		}
 		gl.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, copyToJsPixels(pixels, type));
 		if (DEBUG_GL_ERRORS) probe("glTexSubImage2D(ByteBuffer)");
 	}
@@ -2105,7 +2164,6 @@ public final class GlApi {
 		a.pointer = pointer;
 		a.integer = integer;
 		a.buffer = boundArray;
-		a.divisor = 0;
 		a.appliedBase = 0;
 		a.set = true;
 		appliedBaseVertex[currentVertexArray] = 0;

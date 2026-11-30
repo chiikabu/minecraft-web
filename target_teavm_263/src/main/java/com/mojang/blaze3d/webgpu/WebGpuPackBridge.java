@@ -50,6 +50,19 @@ public final class WebGpuPackBridge {
 		return WebGpuIds.closeGeneration;
 	}
 
+	public static boolean handleAlive(int handle) {
+		return handle > 0 && isLive() && WebGpuNatives.packHandleAlive(handle);
+	}
+
+	public static void flushEncoder() {
+		if (isLive()) {
+			WebGpuCommandEncoder enc = WebGpuDevice.current.encoder;
+			enc.endActivePhysicalPass();
+			enc.flushPendingClears();
+			WebGpuNatives.flushEncoder();
+		}
+	}
+
 	static boolean hasActiveWorldHook() {
 		WorldHook hook = worldHook;
 		return hook != null && hook.isActive();

@@ -137,7 +137,11 @@
 		if (rt && typeof rt.createArray === "function") {
 			try {
 				var created = rt.createArray(desc, arr.length);
-				for (var ci = 0; ci < arr.length; ci++) { created[ci] = arr[ci]; }
+				if (ArrayBuffer.isView(created) && typeof created.set === "function") {
+					created.set(arr);
+				} else {
+					for (var ci = 0; ci < arr.length; ci++) { created[ci] = arr[ci]; }
+				}
 				return created;
 			} catch (e0) { /* fallback */ }
 		}
@@ -146,7 +150,11 @@
 				var wrapped = rt.newArray(desc, arr.length);
 				var dst = unwrapArray(wrapped);
 				if (dst && dst !== wrapped || (dst && typeof dst.length === "number")) {
-					for (var i = 0; i < arr.length; i++) { dst[i] = arr[i]; }
+					if (ArrayBuffer.isView(dst) && typeof dst.set === "function") {
+						dst.set(arr);
+					} else {
+						for (var i = 0; i < arr.length; i++) { dst[i] = arr[i]; }
+					}
 					return wrapped;
 				}
 			} catch (e) { /* fall back to raw typed array */ }
@@ -980,6 +988,14 @@
 		_keyEv: { key: 0, scancode: 0, action: 0, modifiers: 0, cancelled: false },
 		_mouseEv: { button: 0, action: 0, modifiers: 0, cancelled: false },
 		_scrollEv: { horizontal: 0, vertical: 0, xoffset: 0, yoffset: 0, cancelled: false },
+		_clickEv: { button: 0, cancelled: false },
+		_turnEv: { value: 0, returnValue: undefined, cancelled: false },
+		_fogEv: { fogData: null, renderDistance: 0, value: null, cancelled: false },
+		_fogRes: { cancelled: false, environmentalStart: 0, environmentalEnd: 0, renderDistanceStart: 0, renderDistanceEnd: 0, skyEnd: 0, cloudEnd: 0 },
+		_entityEv: { entity: null, level: null, cancelled: false },
+		_soundEv: { sound: null, cancelled: false },
+		_simpleEv: { cancelled: false },
+		_blockEv: { pos: null, level: null, cancelled: false },
 		hasInputHooks: function (hookName) {
 			var rts = this.activeRuntimes;
 			for (var i = 0, n = rts.length; i < n; i++) {
@@ -1698,6 +1714,15 @@
 			obj.__cls = resolved;
 			obj.__class = resolved;
 			obj.$class = resolved;
+			if (props) {
+				for (var k in props) {
+					obj[k] = props[k];
+				}
+			}
+			return obj;
+		};
+		ctx.makeObjWithGetters = function (className, props) {
+			var obj = ctx.makeObj(className, null);
 			if (props) {
 				var keys = Object.keys(props);
 				for (var i = 0; i < keys.length; i++) {
@@ -4676,10 +4701,35 @@
 		setMethods["remove(Ljava/lang/Object;)Z"] = function (e) {
 			if (!setHasEl(this, e)) { return false; }
 			var a = arrOf(this);
-			for (var i = 0; i < a.length; i++) {
+			var prevLen = a.length;
+			for (var i = 0; i < prevLen; i++) {
 				if (javaEquals(rt, a[i], e)) {
-					a.splice(i, 1);
-					setResetIdx(this);
+					if (this.__cls === "java/util/HashSet") {
+						a[i] = a[prevLen - 1];
+						a.pop();
+					} else {
+						a.splice(i, 1);
+					}
+					if (this._setIdx && this._setIdxCount === prevLen) {
+						if (e === null || e === undefined || typeof e !== "object") {
+							this._setIdx.delete(e);
+						} else if (this._setBuckets) {
+							var h = javaHashCode(rt, e);
+							var b = this._setBuckets.get(h);
+							if (b) {
+								for (var j = 0; j < b.length; j++) {
+									if (javaEquals(rt, b[j], e)) {
+										if (b.length === 1) { this._setBuckets.delete(h); }
+										else { b[j] = b[b.length - 1]; b.pop(); }
+										break;
+									}
+								}
+							}
+						}
+						this._setIdxCount = a.length;
+					} else {
+						setResetIdx(this);
+					}
 					return true;
 				}
 			}
@@ -11176,11 +11226,11 @@
 			getBlockX: function () { return Math.floor(entityMethods.getX.call(this)) | 0; },
 			getBlockY: function () { return Math.floor(entityMethods.getY.call(this)) | 0; },
 			getBlockZ: function () { return Math.floor(entityMethods.getZ.call(this)) | 0; },
-			blockPosition: function () { return makeBlockPos(Math.floor(entityMethods.getX.call(this)), Math.floor(entityMethods.getY.call(this)), Math.floor(entityMethods.getZ.call(this))); },
+			blockPosition: function () { var p = playerState(); return makeBlockPos(p ? Math.floor(toNum(p.x)) : 0, p ? Math.floor(toNum(p.y)) : 0, p ? Math.floor(toNum(p.z)) : 0); },
 			"blockPosition()Lnet/minecraft/core/BlockPos;": function () { return entityMethods.blockPosition.call(this); },
-			position: function () { return makeVec3(entityMethods.getX.call(this), entityMethods.getY.call(this), entityMethods.getZ.call(this)); },
+			position: function () { var p = playerState(); return makeVec3(p ? toNum(p.x) : 0, p ? toNum(p.y) : 0, p ? toNum(p.z) : 0); },
 			"position()Lnet/minecraft/world/phys/Vec3;": function () { return entityMethods.position.call(this); },
-			getEyePosition: function () { return makeVec3(entityMethods.getX.call(this), entityMethods.getY.call(this) + 1.62, entityMethods.getZ.call(this)); },
+			getEyePosition: function () { var p = playerState(); return makeVec3(p ? toNum(p.x) : 0, (p ? toNum(p.y) : 0) + 1.62, p ? toNum(p.z) : 0); },
 			getYRot: function () { var p = playerState(); return Math.fround(ctx.yawLocal !== null ? ctx.yawLocal : (p ? toNum(p.yaw) : 0)); },
 			"getYRot()F": function () { return entityMethods.getYRot.call(this); },
 			getXRot: function () { var p = playerState(); return Math.fround(ctx.pitchLocal !== null ? ctx.pitchLocal : (p ? toNum(p.pitch) : 0)); },
@@ -11228,10 +11278,10 @@
 				return makeVec3(p && p.vx || 0, p && p.vy || 0, p && p.vz || 0);
 			},
 			"getDeltaMovement()Lnet/minecraft/world/phys/Vec3;": function () { return entityMethods.getDeltaMovement.call(this); },
-			getName: function () { var p = playerState(); return makeComponentLiteral(ctx, (p && p.name) || ctx.getGameState(false).username || "Player"); },
+			getName: function () { var st = ctx.getGameState(false); return makeComponentLiteral(ctx, (st && st.player && st.player.name) || (st && st.username) || "Player"); },
 			"getName()Lnet/minecraft/network/chat/Component;": function () { return entityMethods.getName.call(this); },
 			getDisplayName: function () { return entityMethods.getName.call(this); },
-			getScoreboardName: function () { var p = playerState(); return (p && p.name) || ctx.getGameState(false).username || "Player"; },
+			getScoreboardName: function () { var st = ctx.getGameState(false); return (st && st.player && st.player.name) || (st && st.username) || "Player"; },
 			"getScoreboardName()Ljava/lang/String;": function () { return entityMethods.getScoreboardName.call(this); },
 			getUUID: function () {
 				var name = entityMethods.getScoreboardName.call(this);
@@ -15585,38 +15635,43 @@
 			function wrapBucket(bucket, isStaticBucket, kName) {
 				var hadPrev = Object.prototype.hasOwnProperty.call(bucket, kName);
 				var prevFn = hadPrev ? bucket[kName] : null;
+				var prevIsFn = typeof prevFn === "function";
+				var prevIsCompiled = prevIsFn && !!prevFn.__isCompiled;
+				var isTailMod = kind === "ModifyReturnValue" || kind === "ModifyExpressionValue" || kind === "ModifyConstant";
+				function callOrig(r, a) {
+					if (prevIsFn) {
+						return prevIsCompiled
+							? prevFn(rt, isStaticBucket ? a : [r].concat(a))
+							: prevFn.apply(r, a);
+					}
+					return undefined;
+				}
+				function buildArgs(selfObj, baseVals, ciObj) {
+					var out = mxStatic ? [] : [selfObj || resolveTargetLiveObject(ctx, canonTarget)];
+					var bi = 0;
+					for (var pi = 0; pi < paramMeta.length; pi++) {
+						var pm = paramMeta[pi];
+						if (pm.desc === "Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;" ||
+							pm.desc === "Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable;") {
+							out.push(ciObj);
+						} else if (pm.refCls) {
+							out.push(ctx.makeObj(pm.refCls, { _val: bi < baseVals.length ? baseVals[bi++] : null }));
+						} else if (bi < baseVals.length) {
+							out.push(baseVals[bi++]);
+						} else {
+							out.push(unboxJvmValueForDesc(ctx, null, pm.desc));
+						}
+					}
+					return out;
+				}
 				var wrapped = function () {
 					var selfObj = isStaticBucket ? null : this;
-					var callArgs = Array.prototype.slice.call(arguments);
-					var callOrig = function (r, a) {
-						if (typeof prevFn === "function") {
-							return prevFn.__isCompiled
-								? prevFn(rt, isStaticBucket ? a : [r].concat(a))
-								: prevFn.apply(r, a);
-						}
-						return undefined;
-					};
+					var argc = arguments.length;
+					var callArgs = new Array(argc);
+					for (var ai = 0; ai < argc; ai++) { callArgs[ai] = arguments[ai]; }
 					if (!mxCaller) { return callOrig(selfObj, callArgs); }
-					function buildArgs(baseVals, ciObj) {
-						var out = mxStatic ? [] : [selfObj || resolveTargetLiveObject(ctx, canonTarget)];
-						var bi = 0;
-						for (var pi = 0; pi < paramMeta.length; pi++) {
-							var pm = paramMeta[pi];
-							if (pm.desc === "Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;" ||
-								pm.desc === "Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable;") {
-								out.push(ciObj);
-							} else if (pm.refCls) {
-								out.push(ctx.makeObj(pm.refCls, { _val: bi < baseVals.length ? baseVals[bi++] : null }));
-							} else if (bi < baseVals.length) {
-								out.push(baseVals[bi++]);
-							} else {
-								out.push(unboxJvmValueForDesc(ctx, null, pm.desc));
-							}
-						}
-						return out;
-					}
 					if (kind === "Overwrite") {
-						return mxCaller(rt, buildArgs(callArgs, null));
+						return mxCaller(rt, buildArgs(selfObj, callArgs, null));
 					}
 					if (kind === "WrapMethod" || kind === "WrapOperation") {
 						var op = ctx.makeObj("com/llamalad7/mixinextras/injector/wrapoperation/Operation", {
@@ -15625,23 +15680,23 @@
 								return boxJvmValueForDesc(ctx, rt, r, hRetDesc);
 							}
 						});
-						return mxCaller(rt, buildArgs(callArgs.concat([op]), null));
+						return mxCaller(rt, buildArgs(selfObj, callArgs.concat([op]), null));
 					}
 					if (kind === "WrapWithCondition") {
-						if (!toBool(mxCaller(rt, buildArgs(callArgs, null)))) { return undefined; }
+						if (!toBool(mxCaller(rt, buildArgs(selfObj, callArgs, null)))) { return undefined; }
 						return callOrig(selfObj, callArgs);
 					}
 					if (kind === "Redirect") {
-						return mxCaller(rt, buildArgs(callArgs, null));
+						return mxCaller(rt, buildArgs(selfObj, callArgs, null));
 					}
 					if (kind === "ModifyArgs") {
 						var aObj = ctx.makeObj("org/spongepowered/asm/mixin/injection/invoke/arg/Args", { _values: callArgs.slice() });
-						mxCaller(rt, buildArgs([aObj], null));
+						mxCaller(rt, buildArgs(selfObj, [aObj], null));
 						return callOrig(selfObj, aObj._values || callArgs);
 					}
 					if (kind === "ModifyArg" || kind === "ModifyVariable") {
 						if (callArgs.length > 0) {
-							var mRes = mxCaller(rt, buildArgs([callArgs[0]], null));
+							var mRes = mxCaller(rt, buildArgs(selfObj, [callArgs[0]], null));
 							if (mRes !== undefined) { callArgs[0] = mRes; }
 						}
 						return callOrig(selfObj, callArgs);
@@ -15649,7 +15704,7 @@
 					if (!tail) {
 						var ci0 = usesCirB ? acquireCir(ctx, mxMethod, null) : (usesCiB ? acquireCi(ctx, mxMethod) : null);
 						try {
-							mxCaller(rt, buildArgs(callArgs, ci0));
+							mxCaller(rt, buildArgs(selfObj, callArgs, ci0));
 							if (ci0 && ci0._cancelled) { return ci0._hasReturnValue ? ci0._returnValue : undefined; }
 						} finally {
 							if (usesCirB) { releaseCir(ctx); } else if (usesCiB) { releaseCi(ctx); }
@@ -15659,10 +15714,9 @@
 					if (tail) {
 						var ci1 = usesCirB ? acquireCir(ctx, mxMethod, origRes) : (usesCiB ? acquireCi(ctx, mxMethod) : null);
 						try {
-							var tailBase = (kind === "ModifyReturnValue" || kind === "ModifyExpressionValue" || kind === "ModifyConstant")
-								? [origRes].concat(callArgs) : callArgs;
-							var hOut = mxCaller(rt, buildArgs(tailBase, ci1));
-							if ((kind === "ModifyReturnValue" || kind === "ModifyExpressionValue" || kind === "ModifyConstant") && hOut !== undefined) {
+							var tailBase = isTailMod ? [origRes].concat(callArgs) : callArgs;
+							var hOut = mxCaller(rt, buildArgs(selfObj, tailBase, ci1));
+							if (isTailMod && hOut !== undefined) {
 								origRes = hOut;
 							} else if (ci1 && ci1._hasReturnValue) {
 								origRes = ci1._returnValue;
@@ -16963,11 +17017,13 @@
 				var st = ctx0.getGameState(false);
 				if (st && st.inWorld && !st.screen) {
 					if (btn === 0 && hasRegisteredHooks(ctx0, "clientLeftClick")) {
-						var lEv = { button: 0, cancelled: false };
+						var lEv = InputState._clickEv;
+						lEv.button = 0; lEv.cancelled = false;
 						fireHooks(ctx0, "clientLeftClick", lEv);
 						if (lEv.cancelled) { return true; }
 					} else if (btn === 1 && hasRegisteredHooks(ctx0, "clientRightClick")) {
-						var rEv = { button: 1, cancelled: false };
+						var rEv = InputState._clickEv;
+						rEv.button = 1; rEv.cancelled = false;
 						fireHooks(ctx0, "clientRightClick", rEv);
 						if (rEv.cancelled) { return true; }
 					}
@@ -16988,7 +17044,10 @@
 		},
 		dispatchMouseTurn: function (sensMod) {
 			if (!activeBridgeCtx || !hasRegisteredHooks(activeBridgeCtx, "mouseTurn")) { return sensMod; }
-			var ev = { value: toNum(sensMod), returnValue: undefined, cancelled: false };
+			var ev = InputState._turnEv;
+			ev.value = toNum(sensMod);
+			ev.returnValue = undefined;
+			ev.cancelled = false;
 			fireHooks(activeBridgeCtx, "mouseTurn", ev);
 			if (ev.cancelled) { return 0; }
 			var out = ev.returnValue !== undefined ? toNum(ev.returnValue) : toNum(ev.value);
@@ -17030,25 +17089,40 @@
 		dispatchFogSetup: function (envStart, envEnd, renderDistance, rdStart, rdEnd, skyEnd, cloudEnd) {
 			if (!activeBridgeCtx || !hasRegisteredHooks(activeBridgeCtx, "fogSetup")) { return null; }
 			var ctx0 = activeBridgeCtx;
-			var fogObj = ctx0.makeObj("net/minecraft/client/renderer/fog/FogData", {
-				environmentalStart: Math.fround(toNum(envStart)),
-				environmentalEnd: Math.fround(toNum(envEnd)),
-				renderDistanceStart: Math.fround(rdStart !== undefined ? toNum(rdStart) : toNum(envStart)),
-				renderDistanceEnd: Math.fround(rdEnd !== undefined ? toNum(rdEnd) : toNum(envEnd)),
-				skyEnd: Math.fround(skyEnd !== undefined ? toNum(skyEnd) : toNum(envEnd)),
-				cloudEnd: Math.fround(cloudEnd !== undefined ? toNum(cloudEnd) : toNum(envEnd))
-			});
-			var ev = { fogData: fogObj, renderDistance: toNum(renderDistance), value: fogObj, cancelled: false };
+			var fogObj = ctx0._scratchFogObj;
+			if (!fogObj) {
+				fogObj = ctx0.makeObj("net/minecraft/client/renderer/fog/FogData", {
+					environmentalStart: 0, environmentalEnd: 0,
+					renderDistanceStart: 0, renderDistanceEnd: 0,
+					skyEnd: 0, cloudEnd: 0
+				});
+				ctx0._scratchFogObj = fogObj;
+			}
+			var es = Math.fround(toNum(envStart));
+			var ee = Math.fround(toNum(envEnd));
+			fogObj.environmentalStart = es;
+			fogObj.environmentalEnd = ee;
+			fogObj.renderDistanceStart = rdStart !== undefined ? Math.fround(toNum(rdStart)) : es;
+			fogObj.renderDistanceEnd = rdEnd !== undefined ? Math.fround(toNum(rdEnd)) : ee;
+			fogObj.skyEnd = skyEnd !== undefined ? Math.fround(toNum(skyEnd)) : ee;
+			fogObj.cloudEnd = cloudEnd !== undefined ? Math.fround(toNum(cloudEnd)) : ee;
+			var ev = InputState._fogEv;
+			ev.fogData = fogObj;
+			ev.renderDistance = toNum(renderDistance);
+			ev.value = fogObj;
+			ev.cancelled = false;
 			fireHooks(ctx0, "fogSetup", ev);
-			return {
-				cancelled: !!ev.cancelled,
-				environmentalStart: fogObj.environmentalStart,
-				environmentalEnd: fogObj.environmentalEnd,
-				renderDistanceStart: fogObj.renderDistanceStart,
-				renderDistanceEnd: fogObj.renderDistanceEnd,
-				skyEnd: fogObj.skyEnd,
-				cloudEnd: fogObj.cloudEnd
-			};
+			ev.fogData = null;
+			ev.value = null;
+			var res = InputState._fogRes;
+			res.cancelled = !!ev.cancelled;
+			res.environmentalStart = fogObj.environmentalStart;
+			res.environmentalEnd = fogObj.environmentalEnd;
+			res.renderDistanceStart = fogObj.renderDistanceStart;
+			res.renderDistanceEnd = fogObj.renderDistanceEnd;
+			res.skyEnd = fogObj.skyEnd;
+			res.cloudEnd = fogObj.cloudEnd;
+			return res;
 		},
 		dispatchEntityLoad: function (entityId, entityType) {
 			if (!activeBridgeCtx) { return; }
@@ -17057,15 +17131,26 @@
 			var hasJ = hasRegisteredHooks(ctx0, "entityJoin");
 			if (!hasL && !hasJ) { return; }
 			var ent = ctx0.makeObj("net/minecraft/world/entity/Entity", { _entityId: entityId | 0, _typeId: String(entityType || "minecraft:entity") });
-			var ev = { entity: ent, level: getLevelInstance(ctx0), cancelled: false };
+			var ev = InputState._entityEv;
+			ev.entity = ent;
+			ev.level = getLevelInstance(ctx0);
+			ev.cancelled = false;
 			if (hasL) { fireHooks(ctx0, "entityLoad", ev); }
 			if (hasJ) { fireHooks(ctx0, "entityJoin", ev); }
+			ev.entity = null;
+			ev.level = null;
 		},
 		dispatchEntityUnload: function (entityId, entityType) {
 			if (!activeBridgeCtx || !hasRegisteredHooks(activeBridgeCtx, "entityUnload")) { return; }
 			var ctx0 = activeBridgeCtx;
 			var ent = ctx0.makeObj("net/minecraft/world/entity/Entity", { _entityId: entityId | 0, _typeId: String(entityType || "minecraft:entity") });
-			fireHooks(ctx0, "entityUnload", { entity: ent, level: getLevelInstance(ctx0), cancelled: false });
+			var ev = InputState._entityEv;
+			ev.entity = ent;
+			ev.level = getLevelInstance(ctx0);
+			ev.cancelled = false;
+			fireHooks(ctx0, "entityUnload", ev);
+			ev.entity = null;
+			ev.level = null;
 		},
 		dispatchSoundPlay: function (soundId, volume, pitch) {
 			if (!activeBridgeCtx || !hasRegisteredHooks(activeBridgeCtx, "soundPlay")) { return false; }
@@ -17079,22 +17164,38 @@
 				_volume: Math.fround(volume != null ? toNum(volume) : 1.0),
 				_pitch: Math.fround(pitch != null ? toNum(pitch) : 1.0)
 			});
-			var ev = { sound: snd, cancelled: false };
+			var ev = InputState._soundEv;
+			ev.sound = snd;
+			ev.cancelled = false;
 			fireHooks(ctx0, "soundPlay", ev);
-			return !!ev.cancelled;
+			var cancelled = !!ev.cancelled;
+			ev.sound = null;
+			return cancelled;
 		},
 		dispatchSimpleEvent: function (hookName, payload) {
 			if (!activeBridgeCtx || !hasRegisteredHooks(activeBridgeCtx, hookName)) { return false; }
-			var ev = payload && typeof payload === "object" ? payload : { cancelled: false };
-			if (ev.cancelled === undefined) { ev.cancelled = false; }
+			var ev;
+			if (payload && typeof payload === "object") {
+				ev = payload;
+				if (ev.cancelled === undefined) { ev.cancelled = false; }
+			} else {
+				ev = InputState._simpleEv;
+				ev.cancelled = false;
+			}
 			fireHooks(activeBridgeCtx, hookName, ev);
 			return !!ev.cancelled;
 		},
 		dispatchBlockAction: function (hookName, x, y, z) {
 			if (!activeBridgeCtx || !hasRegisteredHooks(activeBridgeCtx, hookName)) { return false; }
-			var ev = { pos: makeBlockPosObj(activeBridgeCtx, x | 0, y | 0, z | 0), level: getLevelInstance(activeBridgeCtx), cancelled: false };
+			var ev = InputState._blockEv;
+			ev.pos = makeBlockPosObj(activeBridgeCtx, x | 0, y | 0, z | 0);
+			ev.level = getLevelInstance(activeBridgeCtx);
+			ev.cancelled = false;
 			fireHooks(activeBridgeCtx, hookName, ev);
-			return !!ev.cancelled;
+			var cancelled = !!ev.cancelled;
+			ev.pos = null;
+			ev.level = null;
+			return cancelled;
 		},
 		invalidateStateCache: function () {
 			if (!activeBridgeCtx) { return; }

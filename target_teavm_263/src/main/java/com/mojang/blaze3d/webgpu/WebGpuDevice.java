@@ -534,6 +534,7 @@ final class WebGpuDevice implements GpuDeviceBackend {
 		if (end <= start || buf.handle == null) {
 			return;
 		}
+		buf.writeGen++;
 		WebGpuCommandEncoder enc = current == null ? null : current.encoder;
 		int len = end - start;
 		if (stage) {
@@ -565,6 +566,7 @@ final class WebGpuDevice implements GpuDeviceBackend {
 		if (len <= 0) {
 			return;
 		}
+		buf.writeGen++;
 		int start = offset & ~3;
 		int end = (offset + len + 3) & ~3;
 		if (buf.handle == null) {
@@ -640,6 +642,7 @@ final class WebGpuDevice implements GpuDeviceBackend {
 		if (len <= 0) {
 			return;
 		}
+		buf.writeGen++;
 		int start = offset & ~3;
 		int end = (offset + len + 3) & ~3;
 		if (buf.handle == null) {

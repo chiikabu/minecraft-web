@@ -448,17 +448,27 @@ public class WebMain {
 
 	@JSBody(params = {"cb"}, script = """
 		var gpu = window.__mcgpu;
-		var q = gpu.inFlight || (gpu.inFlight = []);
-		var rec = { done: false };
-		rec.p = gpu.dev.queue.onSubmittedWorkDone().then(function () { rec.done = true; }, function (error) {
-			rec.done = true;
-			gpu.errors++;
-			gpu.lastError = String(error);
-			console.error('[webgpu] frame completion failed: ' + error);
-		});
-		q.push(rec);
-		while (q.length && q[0].done) { q.shift(); }
-		if (q.length <= 3) { cb(); } else { q[0].p.then(cb); }
+		if (!gpu.paceDone) {
+			gpu.inFlightCount = 0;
+			gpu.inFlightWaiter = null;
+			gpu.paceDone = function () {
+				if (gpu.inFlightCount > 0) { gpu.inFlightCount--; }
+				var w = gpu.inFlightWaiter;
+				if (w && gpu.inFlightCount <= 3) {
+					gpu.inFlightWaiter = null;
+					w();
+				}
+			};
+			gpu.paceErr = function (error) {
+				gpu.errors++;
+				gpu.lastError = String(error);
+				console.error('[webgpu] frame completion failed: ' + error);
+				gpu.paceDone();
+			};
+		}
+		gpu.inFlightCount++;
+		gpu.dev.queue.onSubmittedWorkDone().then(gpu.paceDone, gpu.paceErr);
+		if (gpu.inFlightCount <= 3) { cb(); } else { gpu.inFlightWaiter = cb; }
 		""")
 	private static native void paceGpuFrame(FrameCallback cb);
 
