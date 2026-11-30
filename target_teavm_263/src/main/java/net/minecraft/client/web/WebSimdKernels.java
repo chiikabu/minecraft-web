@@ -37,7 +37,8 @@ public final class WebSimdKernels {
 
 	private static final int FLOAT_EXACT_INT_MAX = 16_777_216;
 	private static final int BEARD_KERNEL_FLOATS = 13_824;
-	private static final int PERLIN_PERM_SLOTS = 128;
+	private static final int PERLIN_PERM_SLOTS = 1024;
+	private static final int PERLIN_PERM_MAX_LOAD = 768;
 	private static final int LZ4_HASH_TABLE_BYTES = 4096 * 4;
 	private static final int SORT_SHRINK_THRESHOLD = 4096;
 	private static final int SORT_SHRINK_COOLDOWN = 60;
@@ -53,6 +54,7 @@ public final class WebSimdKernels {
 
 	private static long perlinPermArenaPtr;
 	private static final byte[][] perlinPermKeys = new byte[PERLIN_PERM_SLOTS][];
+	private static int perlinPermCount;
 	private static long perlinOutPtr;
 	private static int perlinOutCap;
 	private static long perlinShiftPtr;
@@ -138,6 +140,7 @@ public final class WebSimdKernels {
 		}
 		Web263Culling.simdCullHook = WebSimdKernels::cullAabbsFrustumFog;
 		Web263Culling.simdSortHook = WebSimdKernels::createDistanceSorting;
+		Web263Culling.simdResortHook = WebSimdKernels::buildSortedIndexBufferIfDistance;
 		System.out.println("[26.3-simd] client SIMD kernels installed (Fog/Frustum Cull, Translucent Sort)");
 	}
 
@@ -314,13 +317,29 @@ public final class WebSimdKernels {
 		if (perlinPermArenaPtr == MemoryUtil.NULL) {
 			perlinPermArenaPtr = MemoryUtil.nmemAlloc((long) PERLIN_PERM_SLOTS * 256L);
 		}
-		int slot = System.identityHashCode(perms) & (PERLIN_PERM_SLOTS - 1);
-		long ptr = perlinPermArenaPtr + ((long) slot << 8);
-		if (perlinPermKeys[slot] != perms) {
-			copyBytesInFast(perms, 0, ptr, 256);
-			perlinPermKeys[slot] = perms;
+		int mask = PERLIN_PERM_SLOTS - 1;
+		int h = System.identityHashCode(perms);
+		int slot = (h ^ (h >>> 10)) & mask;
+		byte[][] keys = perlinPermKeys;
+		while (true) {
+			byte[] k = keys[slot];
+			if (k == perms) {
+				return perlinPermArenaPtr + ((long) slot << 8);
+			}
+			if (k == null) {
+				if (perlinPermCount >= PERLIN_PERM_MAX_LOAD) {
+					java.util.Arrays.fill(keys, null);
+					perlinPermCount = 0;
+					slot = (h ^ (h >>> 10)) & mask;
+				}
+				long ptr = perlinPermArenaPtr + ((long) slot << 8);
+				copyBytesInFast(perms, 0, ptr, 256);
+				keys[slot] = perms;
+				perlinPermCount++;
+				return ptr;
+			}
+			slot = (slot + 1) & mask;
 		}
-		return ptr;
 	}
 
 	private static void ensurePerlinOut(final int total) {
@@ -1346,6 +1365,7 @@ public final class WebSimdKernels {
 
 	public static void releaseTransientArenas() {
 		java.util.Arrays.fill(perlinPermKeys, null);
+		perlinPermCount = 0;
 		if (perlinOutPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(perlinOutPtr); perlinOutPtr = MemoryUtil.NULL; perlinOutCap = 0; }
 		if (perlinShiftPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(perlinShiftPtr); perlinShiftPtr = MemoryUtil.NULL; perlinShiftCap = 0; }
 		if (lz4SrcPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(lz4SrcPtr); lz4SrcPtr = MemoryUtil.NULL; lz4SrcCap = 0; }
@@ -1513,6 +1533,17 @@ public final class WebSimdKernels {
 		}
 		trimSortArenasIfOversized(quadCount);
 		return result;
+	}
+
+	public static ByteBufferBuilder.@Nullable Result buildSortedIndexBufferIfDistance(
+		final MeshData.SortState state,
+		final ByteBufferBuilder target,
+		final VertexSorting sorting
+	) {
+		if (sorting instanceof DistanceVertexSorting ds) {
+			return buildSortedIndexBuffer(state, target, ds.camX, ds.camY, ds.camZ);
+		}
+		return null;
 	}
 
 	public static boolean sortTranslucentQuadsLinear(

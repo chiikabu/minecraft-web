@@ -298,3 +298,11 @@ relays.local.txt
 /target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/densityfunction/op/LerpFunction.java
 /target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/synth/NoiseStack.java
 /target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/densityfunction/generator/NoiseFunction.java
+/port263/java/net/minecraft/util/SimpleBitStorage.java
+/target_teavm_263/src/main/java/net/minecraft/client/renderer/state/gui/GlyphRenderState.java
+/target_teavm_263/src/main/java/net/minecraft/client/particle/SingleQuadParticle.java
+/target_teavm_263/src/main/java/net/minecraft/client/renderer/state/level/QuadParticleRenderState.java
+/target_teavm_263/src/main/java/net/minecraft/client/model/geom/ModelPart.java
+/target_teavm_263/src/main/java/net/minecraft/client/renderer/chunk/RenderRegionCache.java
+/target_teavm_263/src/main/java/net/minecraft/world/level/biome/MultiNoiseBiomeSource.java
+/target_teavm_263/src/main/java/net/minecraft/util/CubicSpline.java
