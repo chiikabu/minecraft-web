@@ -19,6 +19,13 @@ public final class WebZipPack {
 
 	@Nullable
 	public static Set<String> entryNames(final byte[] archive) {
+		if (archive == null || archive.length < 4) {
+			return null;
+		}
+		Set<String> fast = entryNamesFromCentralDirectory(archive);
+		if (fast != null) {
+			return fast.isEmpty() ? null : fast;
+		}
 		Set<String> names = new LinkedHashSet<>();
 		int count = 0;
 		try (java.util.zip.ZipInputStream in = new java.util.zip.ZipInputStream(new ByteArrayInputStream(archive))) {
@@ -37,6 +44,68 @@ public final class WebZipPack {
 			return null;
 		}
 		return names.isEmpty() ? null : names;
+	}
+
+	@Nullable
+	private static Set<String> entryNamesFromCentralDirectory(final byte[] data) {
+		int len = data.length;
+		if (len < 22) {
+			return null;
+		}
+		int minEocd = Math.max(0, len - 65557);
+		int eocd = -1;
+		for (int i = len - 22; i >= minEocd; i--) {
+			if (data[i] == 0x50 && data[i + 1] == 0x4B && data[i + 2] == 0x05 && data[i + 3] == 0x06) {
+				int commentLen = u16(data, i + 20);
+				if (i + 22 + commentLen == len) {
+					eocd = i;
+					break;
+				}
+			}
+		}
+		if (eocd < 0) {
+			return null;
+		}
+		int totalEntries = u16(data, eocd + 10);
+		long cdSize = u32(data, eocd + 12);
+		long cdOff = u32(data, eocd + 16);
+		if (totalEntries == 0xFFFF || cdSize == 0xFFFFFFFFL || cdOff == 0xFFFFFFFFL
+				|| totalEntries > MAX_ENTRIES || cdOff + cdSize > eocd) {
+			return null;
+		}
+		Set<String> names = new LinkedHashSet<>(Math.max(16, totalEntries));
+		int pos = (int) cdOff;
+		int cdEnd = (int) (cdOff + cdSize);
+		int fileCount = 0;
+		for (int i = 0; i < totalEntries; i++) {
+			if (pos + 46 > cdEnd || u32(data, pos) != 0x02014B50L) {
+				return null;
+			}
+			int nameLen = u16(data, pos + 28);
+			int extraLen = u16(data, pos + 30);
+			int commentLen = u16(data, pos + 32);
+			int next = pos + 46 + nameLen + extraLen + commentLen;
+			if (next > cdEnd) {
+				return null;
+			}
+			if (nameLen > 0 && data[pos + 46 + nameLen - 1] != '/') {
+				if (++fileCount > MAX_ENTRIES) {
+					return null;
+				}
+				names.add(new String(data, pos + 46, nameLen, java.nio.charset.StandardCharsets.UTF_8));
+			}
+			pos = next;
+		}
+		return names;
+	}
+
+	private static int u16(final byte[] b, final int o) {
+		return (b[o] & 0xFF) | ((b[o + 1] & 0xFF) << 8);
+	}
+
+	private static long u32(final byte[] b, final int o) {
+		return (b[o] & 0xFFL) | ((b[o + 1] & 0xFFL) << 8)
+			| ((b[o + 2] & 0xFFL) << 16) | ((b[o + 3] & 0xFFL) << 24);
 	}
 
 	@Nullable
