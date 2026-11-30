@@ -709,7 +709,9 @@
 			parts: [],
 			partBytes: 0,
 			partText: -1,
-			fallbackTimer: 0
+			fallbackTimer: 0,
+			connectTimer: 0,
+			iceTimer: 0
 		};
 
 		function failAll(reason) {
@@ -718,14 +720,28 @@
 			carrier.readyState = 3;
 			if (carrier.fallbackTimer) { clearTimeout(carrier.fallbackTimer); carrier.fallbackTimer = 0; }
 			if (carrier.idleTimer) { clearTimeout(carrier.idleTimer); carrier.idleTimer = 0; }
+			if (carrier.connectTimer) { clearTimeout(carrier.connectTimer); carrier.connectTimer = 0; }
+			if (carrier.iceTimer) { clearTimeout(carrier.iceTimer); carrier.iceTimer = 0; }
 			var waiters = carrier.openWaiters; carrier.openWaiters = [];
 			for (var i = 0; i < waiters.length; i++) { waiters[i].reject(new Error(reason)); }
 			var st = carrier.streams; carrier.streams = Object.create(null);
 			Object.keys(st).forEach(function (k) {
 				try { st[k].onClose(reason); } catch (e) {}
 			});
-			try { if (carrier.link) { carrier.link.close(); } } catch (e) {}
-			try { if (carrier.pc) { carrier.pc.close(); } } catch (e) {}
+			carrier.outgoing = [];
+			carrier.outBytes = 0;
+			carrier.parts = [];
+			carrier.partBytes = 0;
+			var lnk = carrier.link; carrier.link = null;
+			if (lnk) {
+				try { lnk.onopen = lnk.onmessage = lnk.onerror = lnk.onclose = lnk.onbufferedamountlow = null; } catch (e) {}
+				try { lnk.close(); } catch (e) {}
+			}
+			var pc0 = carrier.pc; carrier.pc = null;
+			if (pc0) {
+				try { pc0.oniceconnectionstatechange = pc0.onconnectionstatechange = pc0.onicegatheringstatechange = null; } catch (e) {}
+				try { pc0.close(); } catch (e) {}
+			}
 		}
 
 		function touchIdle() {
@@ -892,15 +908,17 @@
 				}
 				carrier.link = ws;
 				ws.binaryType = "arraybuffer";
-				var connectTimeout = setTimeout(function () {
+				if (carrier.connectTimer) { clearTimeout(carrier.connectTimer); }
+				carrier.connectTimer = setTimeout(function () {
+					carrier.connectTimer = 0;
 					if (carrier.readyState === 0) { failAll("relay WebSocket connect timeout"); }
 				}, 6000);
-				ws.onopen = function () { clearTimeout(connectTimeout); onOpen("websocket"); };
+				ws.onopen = function () { if (carrier.connectTimer) { clearTimeout(carrier.connectTimer); carrier.connectTimer = 0; } onOpen("websocket"); };
 				ws.onmessage = function (ev) {
 					if (typeof ev.data !== "string") { onBinaryMessage(ev.data); }
 				};
-				ws.onerror = function () { clearTimeout(connectTimeout); failAll("relay WebSocket error"); };
-				ws.onclose = function () { clearTimeout(connectTimeout); failAll("relay WebSocket closed"); };
+				ws.onerror = function () { if (carrier.connectTimer) { clearTimeout(carrier.connectTimer); carrier.connectTimer = 0; } failAll("relay WebSocket error"); };
+				ws.onclose = function () { if (carrier.connectTimer) { clearTimeout(carrier.connectTimer); carrier.connectTimer = 0; } failAll("relay WebSocket closed"); };
 			}
 			var net = getNetApi();
 			if (net && typeof net.f === "function" && typeof net.v === "function" && net.f(relayEntry.url)) {
@@ -975,9 +993,13 @@
 			var gatherIce = function () {
 				if (pc.iceGatheringState === "complete") { return Promise.resolve(); }
 				return new Promise(function (ok) {
-					var t = setTimeout(function () { ok(); }, 1800);
+					if (carrier.iceTimer) { clearTimeout(carrier.iceTimer); }
+					carrier.iceTimer = setTimeout(function () { carrier.iceTimer = 0; ok(); }, 1800);
 					pc.onicegatheringstatechange = function () {
-						if (pc.iceGatheringState === "complete") { clearTimeout(t); ok(); }
+						if (pc.iceGatheringState === "complete") {
+							if (carrier.iceTimer) { clearTimeout(carrier.iceTimer); carrier.iceTimer = 0; }
+							ok();
+						}
 					};
 				});
 			};
@@ -1510,7 +1532,13 @@
 					clearTimeout(hsTimer);
 					if (state === "closed") { return; }
 					state = "closed";
+					try { wispStream.onData = null; wispStream.onClose = null; } catch (e0) {}
 					wispStream.close();
+					rawBuf = new Uint8Array(0);
+					hsFragBuf = new Uint8Array(0);
+					transcript = [];
+					appDataQueue = [];
+					appDataListeners = [];
 					if (!handshakeSettled) {
 						handshakeSettled = true;
 						rejectConn(err || new Error("TLS connection closed before handshake completed (" + host + ")"));
@@ -2045,6 +2073,7 @@
 					if (settled) { return; }
 					settled = true;
 					clearTimeout(timer);
+					bodyParts.length = 0;
 					releaseTls(host, conn, reusable && !err && !connClose && buf.length === 0);
 					if (err) { reject(err); return; }
 					var ce = headers["content-encoding"] || "";
@@ -2133,6 +2162,16 @@
 								}
 								return;
 							}
+							if (chunkNeed === -2) {
+								if (buf.length < 2) { return; }
+								if (buf[0] !== 13 || buf[1] !== 10) {
+									finish(new Error("Malformed HTTP chunk terminator"), null, false);
+									return;
+								}
+								buf = buf.subarray(2);
+								chunkNeed = -1;
+								continue;
+							}
 							if (chunkNeed < 0) {
 								var nl = findCrlf(buf, 0);
 								if (nl < 0) { return; }
@@ -2147,14 +2186,14 @@
 								}
 								chunkNeed = sz;
 							}
-							if (buf.length < chunkNeed + 2) { return; }
-							if (buf[chunkNeed] !== 13 || buf[chunkNeed + 1] !== 10) {
-								finish(new Error("Malformed HTTP chunk terminator"), null, false);
-								return;
+							if (buf.length === 0) { return; }
+							var cTake = Math.min(chunkNeed, buf.length);
+							appendBody(buf.subarray(0, cTake));
+							buf = buf.subarray(cTake);
+							chunkNeed -= cTake;
+							if (chunkNeed === 0) {
+								chunkNeed = -2;
 							}
-							appendBody(buf.subarray(0, chunkNeed));
-							buf = buf.subarray(chunkNeed + 2);
-							chunkNeed = -1;
 						}
 					} else if (contentLength >= 0) {
 						var rem = contentLength - bodyBytes;
@@ -2248,10 +2287,12 @@
 						return reader.read().then(function (step) {
 							if (step.done) {
 								clearTimer();
+								var outBody = concatBytes(chunks);
+								chunks.length = 0;
 								return {
 									status: resp.status,
 									headers: hdrs,
-									body: concatBytes(chunks),
+									body: outBody,
 									relayLabel: "Direct",
 									transport: "direct"
 								};
@@ -2260,6 +2301,7 @@
 							loaded += val.length;
 							if (loaded > maxBytes) {
 								clearTimer();
+								chunks.length = 0;
 								try { reader.cancel(); } catch (e) {}
 								throw new Error("Modrinth direct response too large");
 							}
@@ -2283,7 +2325,7 @@
 						transport: "direct"
 					};
 				});
-			}, function (err) {
+			}).catch(function (err) {
 				clearTimer();
 				if (retriesLeft > 0 && !(ctrl && ctrl.signal && ctrl.signal.aborted)) {
 					return attempt(retriesLeft - 1);
@@ -2923,7 +2965,7 @@
 			var canvas = thumbDecodeCanvas;
 			if (canvas.width !== dim) { canvas.width = dim; }
 			if (canvas.height !== dim) { canvas.height = dim; }
-			var ctx = canvas.getContext("2d");
+			var ctx = canvas.getContext("2d", { willReadFrequently: true });
 			ctx.clearRect(0, 0, dim, dim);
 			ctx.imageSmoothingEnabled = true;
 			var scale = Math.min(dim / Math.max(1, sw), dim / Math.max(1, sh));

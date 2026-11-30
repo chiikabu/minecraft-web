@@ -728,6 +728,8 @@ BOOT = r""""use strict";
 	function installObjectShim(bin, map, ogvp) {
 		var files = null;
 		var objectUrls = {};
+		var objectUrlOrder = [];
+		var MAX_OBJECT_URLS = 8;
 		var textFor = function (url) {
 			if (files === null) {
 				try { files = JSON.parse(window.__minecraftFiles || "{}"); } catch (e) { files = {}; }
@@ -747,11 +749,25 @@ BOOT = r""""use strict";
 			var m = /objects\/[0-9a-f]{2}\/([0-9a-f]{40})/.exec(url || "");
 			if (!m) { return url; }
 			var sha = m[1];
-			if (objectUrls[sha]) { return objectUrls[sha]; }
+			if (objectUrls[sha]) {
+				var idx = objectUrlOrder.indexOf(sha);
+				if (idx >= 0 && idx !== objectUrlOrder.length - 1) {
+					objectUrlOrder.splice(idx, 1);
+					objectUrlOrder.push(sha);
+				}
+				return objectUrls[sha];
+			}
 			var slice = sliceFor(url);
 			if (!slice) { return url; }
 			var blobUrl = URL.createObjectURL(new Blob([slice], { type: "audio/ogg" }));
 			objectUrls[sha] = blobUrl;
+			objectUrlOrder.push(sha);
+			while (objectUrlOrder.length > MAX_OBJECT_URLS) {
+				var oldSha = objectUrlOrder.shift();
+				var oldUrl = objectUrls[oldSha];
+				delete objectUrls[oldSha];
+				if (oldUrl) { try { URL.revokeObjectURL(oldUrl); } catch (e) {} }
+			}
 			return blobUrl;
 		};
 		var P = XMLHttpRequest.prototype, open = P.open, send = P.send, overrideMime = P.overrideMimeType;

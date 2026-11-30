@@ -89,12 +89,16 @@ public final class WebAudio {
 	}
 
 	public static @Nullable String url(String soundKey) {
+		String path = objectPath(soundKey);
+		return path == null ? null : objectUrl(path);
+	}
+
+	private static @Nullable String objectPath(String soundKey) {
 		String sha1 = hashes().get(soundKey);
 		if (sha1 == null) {
 			return null;
 		}
-		String path = "objects/" + sha1.substring(0, 2) + "/" + sha1;
-		return objectUrl(path);
+		return "objects/" + sha1.substring(0, 2) + "/" + sha1;
 	}
 
 	@JSBody(params = { "path" }, script = "return (typeof __minecraftObjectUrl === 'function') ? __minecraftObjectUrl(path) : path;")
@@ -142,7 +146,8 @@ public final class WebAudio {
 
 	public static void load(String soundKey, Consumer<@Nullable AudioBuffer> done) {
 		ensureArmed();
-		String path = audioAvailable ? url(soundKey) : null;
+		// Use the raw object path so installObjectShim serves arraybuffer directly without creating unrevoked Blob URLs.
+		String path = audioAvailable ? objectPath(soundKey) : null;
 		if (path == null) {
 			done.accept(null);
 			return;
@@ -284,24 +289,43 @@ public final class WebAudio {
 	private static native boolean hasWebAudio();
 
 	@JSBody(params = { "ctx", "url", "cb" }, script = "try {"
+		+ "var done = false;"
+		+ "var finish = function(b) { if (!done) { done = true; cb(b); } };"
 		+ "var x = new XMLHttpRequest();"
 		+ "x.open('GET', url, true); x.responseType = 'arraybuffer';"
 		+ "x.onload = function() {"
-		+ "  if (x.status !== 200) { cb(null); return; }"
-		+ "  try { ctx.decodeAudioData(x.response, function(b) { cb(b); }, function(e) { cb(null); }); }"
-		+ "  catch (e) { cb(null); }"
+		+ "  if (x.status !== 200) { finish(null); return; }"
+		+ "  try { ctx.decodeAudioData(x.response, function(b) { finish(b); }, function() { finish(null); }); }"
+		+ "  catch (e) { finish(null); }"
 		+ "};"
-		+ "x.onerror = function() { cb(null); };"
+		+ "x.onerror = function() { finish(null); };"
+		+ "x.onabort = function() { finish(null); };"
 		+ "x.send();"
 		+ "} catch (e) { cb(null); }")
 	private static native void fetchAndDecode(AudioContext ctx, String url, DecodedCallback cb);
 
 	@JSBody(params = { "ensure" }, script = "var ctx = null;"
 		+ "var tried = false;"
-		+ "var f = function() {"
+		+ "var detached = false;"
+		+ "function detach() {"
+		+ "  if (detached) { return; }"
+		+ "  detached = true;"
+		+ "  document.removeEventListener('mousedown', f, true);"
+		+ "  document.removeEventListener('keydown', f, true);"
+		+ "  document.removeEventListener('touchstart', f, true);"
+		+ "  document.removeEventListener('pointerdown', f, true);"
+		+ "}"
+		+ "function f() {"
 		+ "  if (!tried) { tried = true; ctx = ensure(); }"
-		+ "  if (ctx && ctx.state !== 'running') { try { ctx.resume(); } catch (e) {} }"
-		+ "};"
+		+ "  if (!ctx) { detach(); return; }"
+		+ "  if (ctx.state === 'running') { detach(); return; }"
+		+ "  try {"
+		+ "    var p = ctx.resume();"
+		+ "    if (p && typeof p.then === 'function') {"
+		+ "      p.then(function() { if (ctx && ctx.state === 'running') { detach(); } }, function() {});"
+		+ "    }"
+		+ "  } catch (e) {}"
+		+ "}"
 		+ "document.addEventListener('mousedown', f, true);"
 		+ "document.addEventListener('keydown', f, true);"
 		+ "document.addEventListener('touchstart', f, true);"

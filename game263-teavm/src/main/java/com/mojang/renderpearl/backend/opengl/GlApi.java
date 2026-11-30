@@ -156,9 +156,34 @@ public final class GlApi {
 	private GlApi() {
 	}
 
+	private static <T extends JSObject> void clearTable(final List<T> table) {
+		table.clear();
+		table.add(null);
+	}
+
 	public static void init(final WebGL2RenderingContext context) {
 		gl = context;
 		bindFilter = !"false".equals(System.getProperty("web263.glBindFilter"));
+		clearTable(buffers);
+		clearTable(textures);
+		clearTable(programs);
+		clearTable(shaders);
+		shaderTypes.clear();
+		clearTable(framebuffers);
+		clearTable(vertexArrays);
+		clearTable(samplers);
+		clearTable(queries);
+		clearTable(fences);
+		clearTable(twinPrograms);
+		uniformLocationList.clear();
+		syncs.clear();
+		nextSync = 1L;
+		for (int i = 0; i < bufferShadows.length; i++) {
+			if (bufferShadows[i] != null) {
+				org.lwjgl.system.MemoryUtil.memFree(bufferShadows[i]);
+				bufferShadows[i] = null;
+			}
+		}
 		resetStateCaches();
 		markEngineStd140(context);
 		JSObject extension = context.getExtension(JSString.valueOf("OES_draw_buffers_indexed"));
@@ -172,12 +197,6 @@ public final class GlApi {
 		sectionTableBinding = -1;
 		sectionTableBuffer = 0;
 		java.util.Arrays.fill(twinState, TWIN_NONE);
-		for (int i = 0; i < twinPrograms.size(); i++) {
-			twinPrograms.set(i, null);
-		}
-		for (int i = 1; i < fences.size(); i++) {
-			fences.set(i, null);
-		}
 		// WebGL has no base vertex: translucent terrain goes up with absolute indices (tune "terrainAbsTranslucent").
 		// Only here, so the WebGPU back end, which has one, keeps the original index data.
 		net.minecraft.client.renderer.chunk.SectionRenderDispatcher.web263AbsoluteTranslucent = true;

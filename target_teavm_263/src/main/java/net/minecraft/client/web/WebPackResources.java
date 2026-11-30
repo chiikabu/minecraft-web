@@ -151,8 +151,12 @@ public class WebPackResources implements PackResources {
 	private static native boolean hasEmbedded();
 
 	@JSBody(params = {}, script = "var o = __minecraftAssetsIndex;"
+		+ "globalThis.__minecraftAssetsIndex = undefined;"
 		+ "if (typeof o === 'string') { o = JSON.parse(o); }"
-		+ "var k = Object.keys(o); k.sort();"
+		+ "var k = Object.keys(o);"
+		+ "var sorted = true;"
+		+ "for (var s = 1; s < k.length; s++) { if (k[s - 1] > k[s]) { sorted = false; break; } }"
+		+ "if (!sorted) { k.sort(); }"
 		+ "var n = k.length, off = new Int32Array(n), len = new Int32Array(n);"
 		+ "for (var i = 0; i < n; i++) { var e = o[k[i]]; off[i] = e[0]; len[i] = e[1]; }"
 		+ "return { paths: k, offsets: off, lengths: len };")
@@ -444,5 +448,6 @@ public class WebPackResources implements PackResources {
 
 	@Override
 	public void close() {
+		this.cache.clear();
 	}
 }

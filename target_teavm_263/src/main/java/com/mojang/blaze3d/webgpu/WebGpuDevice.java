@@ -367,6 +367,7 @@ final class WebGpuDevice implements GpuDeviceBackend {
 
 	@Override
 	public void close() {
+		encoder.close();
 		modules.clear();
 		dummyView.close();
 		dummyView.tex.close();

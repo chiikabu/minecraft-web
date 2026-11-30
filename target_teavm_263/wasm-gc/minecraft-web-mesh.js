@@ -113,6 +113,14 @@
 		pushResult(buf, len);
 	}
 
+	function maybeRevokeWorkerUrl() {
+		if (ready + dead >= workerCount && typeof window !== "undefined" && window.__minecraftWebMeshWorkerUrl) {
+			var u = window.__minecraftWebMeshWorkerUrl;
+			window.__minecraftWebMeshWorkerUrl = null;
+			try { URL.revokeObjectURL(u); } catch (e) {}
+		}
+	}
+
 	function start(index) {
 		var slot = { w: null, inflight: 0, ready: false, dead: false, sendNames: index === 0 };
 		try {
@@ -120,6 +128,7 @@
 		} catch (e) {
 			console.warn("[minecraft-web] mesh worker failed to start:", e);
 			slot.dead = true; dead++;
+			maybeRevokeWorkerUrl();
 			return slot;
 		}
 		if (!slot.sendNames) {
@@ -136,6 +145,7 @@
 					slot.w.postMessage(tagCopy, [tagCopy]);
 				}
 				slot.ready = true; ready++;
+				maybeRevokeWorkerUrl();
 				console.log("[minecraft-web] mesh worker " + index + " ready, caps 0x" + (kernelCaps >>> 0).toString(16) + (d.wasm ? " [wasm-simd]" : "") + (verify ? " (verify mode)" : ""));
 			} else if (d && d.names) {
 				for (var i = 0; i < d.names.length; i++) { names.set(d.names[i][0], d.names[i]); }
@@ -148,6 +158,7 @@
 		slot.fail = function (why) {
 			console.warn("[minecraft-web] mesh worker " + index + " died: " + why + "; its sections go back to the main thread");
 			if (!slot.dead) { slot.dead = true; dead++; if (slot.ready) { ready--; } slot.ready = false; }
+			maybeRevokeWorkerUrl();
 			if (slot.w) {
 				try { slot.w.onmessage = null; slot.w.onerror = null; } catch (e1) {}
 			}
@@ -186,6 +197,7 @@
 			if (onBootStatus) { T.off("status", onBootStatus); onBootStatus = null; }
 		}
 		for (var i = 0; i < workerCount; i++) { workers.push(start(i)); }
+		maybeRevokeWorkerUrl();
 	}
 	if (bootDeferred) {
 		var T = window.MinecraftWeb;

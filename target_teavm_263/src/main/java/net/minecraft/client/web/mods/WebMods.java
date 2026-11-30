@@ -539,6 +539,8 @@ public final class WebMods {
 				if (hasJvmWorldLeaveHooks) {
 					jsDispatchJvmWorldLeave();
 					refreshJvmHookFlags();
+				} else if (hasJvmHooks) {
+					jsResetJvmWorldSingletons();
 				}
 			}
 		} else if (inWorld) {
@@ -3723,10 +3725,17 @@ public final class WebMods {
 		+ "var bridge = window.EaglerJvmBridge;"
 		+ "if (bridge && typeof bridge.invalidateStateCache === 'function') { try { bridge.invalidateStateCache(); } catch (e) {} }"
 		+ "var t = window.EaglerJvmTranslator;"
-		+ "if (!t || typeof t.dispatchHook !== 'function') { return; }"
-		+ "try { t.dispatchHook('worldLeave', {}); }"
-		+ "catch (e) { console.error('[webmods] JVM worldLeave error:', e); }")
+		+ "if (t && typeof t.dispatchHook === 'function') {"
+		+ "  try { t.dispatchHook('worldLeave', {}); }"
+		+ "  catch (e) { console.error('[webmods] JVM worldLeave error:', e); }"
+		+ "}"
+		+ "if (bridge && typeof bridge.resetWorldSingletons === 'function') { try { bridge.resetWorldSingletons(); } catch (e) {} }")
 	private static native void jsDispatchJvmWorldLeave();
+
+	@JSBody(script = ""
+		+ "var bridge = window.EaglerJvmBridge;"
+		+ "if (bridge && typeof bridge.resetWorldSingletons === 'function') { try { bridge.resetWorldSingletons(); } catch (e) {} }")
+	private static native void jsResetJvmWorldSingletons();
 
 	@JSBody(params = {"ev"}, script = "var rt = window.__eaglerModsInternal; return !!(rt && rt.hasEventListeners(ev));")
 	private static native boolean jsHasEventListeners(String ev);

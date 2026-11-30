@@ -48,6 +48,7 @@ public final class BrowserAnimatedImage {
             var frames = [];
             var ready = Promise.resolve();
             var width = 0, height = 0, background = [0, 0, 0, 0];
+            var GIF_TRAILER = new Uint8Array([59]);
             function require(ok, message) { if (!ok) throw new Error('Animation: ' + message); }
             function range(p, n) { require(p >= 0 && n >= 0 && p + n <= bytes.length, 'truncated data'); }
             function u16(p) { range(p, 2); return bytes[p] | bytes[p + 1] << 8; }
@@ -116,7 +117,7 @@ public final class BrowserAnimatedImage {
                     if (!frames.length && transparent) background = clear;
                     var parts = [header, palette];
                     if (control) parts.push(control);
-                    parts.push(descriptor, bytes.subarray(imageStart, p), new Uint8Array([59]));
+                    parts.push(descriptor, bytes.subarray(imageStart, p), GIF_TRAILER);
                     add({x: x, y: y, w: w, h: h, delay: control ? (control[4] | control[5] << 8) * 10 : 0,
                         disposal: disposal, clear: clear, blend: true, blob: new Blob(parts, {type: mime})});
                     control = null;
@@ -127,10 +128,16 @@ public final class BrowserAnimatedImage {
                 var end = u32(4) + 8; require(end === bytes.length, 'invalid WebP size');
                 var extended = null, profile = null, animation = false, animHeader = false;
                 function riff(parts) {
+                    var payloadLen = 4;
+                    for (var pi = 0; pi < parts.length; pi++) payloadLen += parts[pi].length;
                     var header = new Uint8Array(12);
-                    header.set([82, 73, 70, 70]); header.set([87, 69, 66, 80], 8);
-                    new DataView(header.buffer).setUint32(4, 4 + parts.reduce(function(n, b) { return n + b.length; }, 0), true);
-                    return new Blob([header].concat(parts), {type: mime});
+                    header[0] = 82; header[1] = 73; header[2] = 70; header[3] = 70;
+                    header[4] = payloadLen & 255; header[5] = (payloadLen >>> 8) & 255;
+                    header[6] = (payloadLen >>> 16) & 255; header[7] = (payloadLen >>> 24) & 255;
+                    header[8] = 87; header[9] = 69; header[10] = 66; header[11] = 80;
+                    var all = [header];
+                    for (var pj = 0; pj < parts.length; pj++) all.push(parts[pj]);
+                    return new Blob(all, {type: mime});
                 }
                 for (var p = 12; p < end;) {
                     var name = tag(p), size = u32(p + 4), start = p + 8;
@@ -157,7 +164,7 @@ public final class BrowserAnimatedImage {
                         add({x: u24(start) * 2, y: u24(start + 3) * 2, w: w, h: h, delay: u24(start + 12),
                             disposal: bytes[start + 15] & 1 ? 2 : 0, clear: background,
                             blend: !(bytes[start + 15] & 2),
-                            blob: riff([header].concat(profile ? [profile] : [], [payload]))});
+                            blob: riff(profile ? [header, profile, payload] : [header, payload])});
                     } else if (!extended && name === 'VP8 ') {
                         require(size >= 10 && bytes[start + 3] === 157 && bytes[start + 4] === 1
                             && bytes[start + 5] === 42, 'invalid WebP key frame');
@@ -172,11 +179,13 @@ public final class BrowserAnimatedImage {
                 if (!animation) {
                     dimensions();
                     ready = createImageBitmap(new Blob([bytes], {type: mime})).then(function(bitmap) {
+                        width = bitmap.width; height = bitmap.height;
                         try {
-                            width = bitmap.width; height = bitmap.height;
-                            add({x: 0, y: 0, w: width, h: height, delay: 0, disposal: 0, blend: false,
-                                blob: new Blob([bytes], {type: mime})});
-                        } finally { bitmap.close(); }
+                            add({x: 0, y: 0, w: width, h: height, delay: 0, disposal: 0, blend: false, bitmap: bitmap});
+                        } catch (eAdd) {
+                            bitmap.close();
+                            throw eAdd;
+                        }
                     });
                 }
             } else { throw new Error('Animation: unsupported image type ' + mime); }
@@ -193,6 +202,16 @@ public final class BrowserAnimatedImage {
                 require(context, 'canvas unavailable'); return context;
             }
             var context = canvas(width, height), atlas = canvas(atlasWidth, atlasHeight);
+            function releaseCanvases() {
+                if (context && context.canvas) { context.canvas.width = 0; context.canvas.height = 0; }
+                if (atlas && atlas.canvas) { atlas.canvas.width = 0; atlas.canvas.height = 0; }
+                for (var fi = 0; fi < frames.length; fi++) {
+                    if (frames[fi] && frames[fi].bitmap) {
+                        try { frames[fi].bitmap.close(); } catch (eClose) {}
+                    }
+                    frames[fi] = null;
+                }
+            }
             function clear(frame) {
                 context.clearRect(frame.x, frame.y, frame.w, frame.h);
                 var color = frame.clear;
@@ -206,15 +225,24 @@ public final class BrowserAnimatedImage {
             function render(i) {
                 if (i === frames.length) {
                     var rgba = atlas.getImageData(0, 0, atlasWidth, atlasHeight).data;
-                    var pixels = new Int32Array(atlasWidth * atlasHeight);
-                    for (var j = 0; j < pixels.length; j++) {
-                        var p = j * 4; pixels[j] = rgba[p + 3] << 24 | rgba[p] << 16 | rgba[p + 1] << 8 | rgba[p + 2];
+                    releaseCanvases();
+                    var pixelCount = atlasWidth * atlasHeight;
+                    var pixels = (rgba.byteOffset & 3) === 0
+                        ? new Int32Array(rgba.buffer, rgba.byteOffset, pixelCount)
+                        : new Int32Array(pixelCount);
+                    for (var j = 0; j < pixelCount; j++) {
+                        var p = j << 2;
+                        pixels[j] = (rgba[p + 3] << 24) | (rgba[p] << 16) | (rgba[p + 1] << 8) | rgba[p + 2];
                     }
                     return {width: width, height: height, columns: columns, rows: rows, pixels: pixels, delays: delays};
                 }
                 var frame = frames[i];
+                frames[i] = null;
                 var previous = frame.disposal === 3 ? context.getImageData(0, 0, width, height) : null;
-                return createImageBitmap(frame.blob).then(function(bitmap) {
+                var bmpPromise = frame.bitmap ? Promise.resolve(frame.bitmap) : createImageBitmap(frame.blob);
+                frame.blob = null;
+                frame.bitmap = null;
+                return bmpPromise.then(function(bitmap) {
                     try {
                         require(bitmap.width === frame.w && bitmap.height === frame.h, 'decoded frame dimensions differ');
                         if (!frame.blend) context.clearRect(frame.x, frame.y, frame.w, frame.h);
@@ -227,7 +255,7 @@ public final class BrowserAnimatedImage {
                     return render(i + 1);
                 });
             }
-            return render(0);
+            return render(0).catch(function(err) { releaseCanvases(); throw err; });
             });
         }).then(success, function(error) { failure(String(error && error.message || error)); });
         """)

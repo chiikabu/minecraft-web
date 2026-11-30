@@ -1803,6 +1803,19 @@ public final class ShaderPackRuntime implements ShaderPackBackend {
 		GlApi.glReadBuffer(0);
 		if (GlApi.glCheckFramebufferStatus(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE) {
 			this.log.add("shadow map framebuffer incomplete; no shadows");
+			if (this.shadowTex != 0 && this.shadowTex != this.farDepthTex) {
+				deleteTexture(this.shadowTex);
+			}
+			if (this.shadowFbo != 0) {
+				deleteFramebuffer(this.shadowFbo);
+				this.shadowFbo = 0;
+			}
+			for (int i = 0; i < this.shadowColorTex.length; i++) {
+				if (this.shadowColorTex[i] != 0) {
+					deleteTexture(this.shadowColorTex[i]);
+					this.shadowColorTex[i] = 0;
+				}
+			}
 			this.shadowPass = null;
 			this.shadowSolidPass = null;
 			this.shadowCutoutPass = null;
@@ -5117,7 +5130,13 @@ public final class ShaderPackRuntime implements ShaderPackBackend {
 		GlStateManager._depthFunc(LEQUAL);
 	}
 
+	private boolean closed;
+
 	public void close() {
+		if (this.closed) {
+			return;
+		}
+		this.closed = true;
 		this.cleanupWarmup();
 		for (Pending p : this.pendings()) {
 			this.discardPending(p);
@@ -5208,6 +5227,8 @@ public final class ShaderPackRuntime implements ShaderPackBackend {
 			deleteTexture(tex);
 		}
 		this.customTextures.clear();
+		this.customBySampler.clear();
+		this.customFlagsByTex.clear();
 		ShaderPacks.atlasSampler = 0;
 
 		for (int s : new int[] {
@@ -5218,6 +5239,15 @@ public final class ShaderPackRuntime implements ShaderPackBackend {
 				GlApi.glDeleteSamplers(s);
 			}
 		}
+		this.samplerLinear = 0;
+		this.samplerNearest = 0;
+		this.samplerRepeat = 0;
+		this.samplerRepeatNearest = 0;
+		this.samplerMip = 0;
+		this.samplerNearestMip = 0;
+		this.samplerShadowLinear = 0;
+		this.samplerShadowNearest = 0;
+		this.samplerAtlas = 0;
 		if (this.clearFbo != 0) {
 			deleteFramebuffer(this.clearFbo);
 			this.clearFbo = 0;
@@ -5248,6 +5278,11 @@ public final class ShaderPackRuntime implements ShaderPackBackend {
 		this.worldPassByFbo.clear();
 		this.worldPipelineBindings.clear();
 		this.pipelineInterfaceCache.clear();
+		this.staleMips.clear();
+		this.translucentReadWrite.clear();
+		this.buildSteps.clear();
+		this.repairList.clear();
+		this.buildPrograms = null;
 		this.cachedPassSources = null;
 	}
 

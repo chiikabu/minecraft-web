@@ -600,6 +600,7 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 		final boolean isShadow;
 		final boolean isDepthOnly;
 		final boolean precompilePrimary;
+		boolean wantAfterPrepass;
 		int state = JOB_QUEUED;
 		int retryCount;
 		int pendingPipelines;
@@ -859,7 +860,7 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 	private final int[] scratchViews = new int[8];
 	private final int[] scratchTexHandles = new int[8];
 	private final String[] scratchFormats = new String[8];
-	private final int[] scratchBgKey = new int[96];
+	private int[] scratchBgKey = new int[96];
 	private final int[] singleViewScratch = new int[1];
 	private final String[] singleFmtScratch = new String[1];
 	private final int[] clearPendingViews = new int[ShaderPack.MAX_COLOR_TARGETS * 2];
@@ -1424,6 +1425,8 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 
 		PendingJob job = new PendingJob("j" + (++this.nextJobSeq) + ":" + prog.name, cacheKey, pass, prog,
 			true, g.terrainLayout, g.isShadow, false, g.terrainLayout);
+		boolean wantDepthPrepass = this.wantsDepthPrepass(g);
+		job.wantAfterPrepass = wantDepthPrepass;
 
 		if (this.tryAttachCachedWgsl(job, g.marksScene)) {
 			g.pendingMain = job;
@@ -1445,7 +1448,7 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 		}
 
 		// Depth pre-pass variant for heavy opaque terrain fragment shaders
-		if (this.wantsDepthPrepass(g)) {
+		if (wantDepthPrepass) {
 			String depthCacheKey = "WGSL:WD:" + prog.name;
 			WgpuPass depthPass = new WgpuPass();
 			depthPass.name = prog.name;
@@ -1879,9 +1882,7 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 		}
 
 		job.state = JOB_COMPILING;
-		boolean needAfterPrepass = job.isWorld && job.terrainLayout && !job.isShadow && !job.isDepthOnly
-			&& !pass.name.equals("gbuffers_water") && ShaderPackRuntime.depthPrepass
-			&& pass.fsGlsl != null && pass.fsGlsl.length() >= ShaderPackRuntime.prepassMinChars;
+		boolean needAfterPrepass = job.wantAfterPrepass && !job.isDepthOnly;
 		job.pendingPipelines = needAfterPrepass ? 2 : 1;
 
 		int[] constSlotOut = new int[] {-1};
@@ -3745,7 +3746,12 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 			pass.bgGen = this.resizeGen;
 			pass.bgCloseGen = closeGen;
 		}
+		int neededKey = pass.blocks.length * 3 + pass.samplers.length * 2;
 		int[] key = this.scratchBgKey;
+		if (neededKey > key.length) {
+			key = new int[neededKey];
+			this.scratchBgKey = key;
+		}
 		int kn = 0;
 
 		for (int i = 0; i < pass.blocks.length; i++) {

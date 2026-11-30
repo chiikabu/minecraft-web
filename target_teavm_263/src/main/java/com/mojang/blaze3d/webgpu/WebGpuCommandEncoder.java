@@ -824,11 +824,24 @@ final class WebGpuCommandEncoder implements CommandEncoderBackend {
 		}
 		return fanIndices;
 	}
+
+	void close() {
+		dirtyBuffers.clear();
+		pendingClears.clear();
+		if (fanIndices != null) {
+			fanIndices.close();
+			fanIndices = null;
+			fanVertices = 0;
+		}
+		cmds.close();
+		transientMemory.close();
+		current = null;
+	}
 }
 
 final class CommandStream {
 	private static final int CAPACITY = 16384;
-	private final long base = MemoryUtil.nmemAlloc(CAPACITY * 4L);
+	private long base = MemoryUtil.nmemAlloc(CAPACITY * 4L);
 	private int n;
 
 	void reserve(JSObject pass, int ints) {
@@ -846,6 +859,14 @@ final class CommandStream {
 		if (n > 0) {
 			WebGpuNatives.replay(pass, (int) base, n);
 			n = 0;
+		}
+	}
+
+	void close() {
+		n = 0;
+		if (base != 0L) {
+			MemoryUtil.nmemFree(base);
+			base = 0L;
 		}
 	}
 }
@@ -872,6 +893,24 @@ final class WebGpuTransientMemory implements TransientMemory {
 
 	WebGpuTransientMemory(WebGpuDevice device) {
 		this.device = device;
+	}
+
+	void close() {
+		for (Slot s : slots) {
+			for (WebGpuBuffer b : s.blocks) {
+				b.close();
+				b.shadow = null;
+				if (b.cpu != 0L) {
+					MemoryUtil.nmemFree(b.cpu);
+					b.cpu = 0L;
+				}
+				WebGpuNatives.destroy(b.handle);
+			}
+			s.blocks.clear();
+			java.util.Arrays.fill(s.offsets, 0);
+			java.util.Arrays.fill(s.flushedOffsets, 0);
+			java.util.Arrays.fill(s.lastUsed, 0);
+		}
 	}
 
 	void flushPending() {
@@ -1055,15 +1094,17 @@ final class WebGpuRenderPass implements RenderPassBackend {
 		final JSObject group;
 		final List<GpuBuffer> buffers;
 		final List<WebGpuTextureView> views;
+		final List<WebGpuSampler> samplers;
 
 		final int id;
 		int[] parts;
 		int partsLen;
 
-		BindGroup(JSObject group, List<GpuBuffer> buffers, List<WebGpuTextureView> views) {
+		BindGroup(JSObject group, List<GpuBuffer> buffers, List<WebGpuTextureView> views, List<WebGpuSampler> samplers) {
 			this.group = group;
 			this.buffers = buffers;
 			this.views = views;
+			this.samplers = samplers;
 			this.id = WebGpuNatives.put(group);
 		}
 
@@ -1088,6 +1129,11 @@ final class WebGpuRenderPass implements RenderPassBackend {
 			}
 			for (WebGpuTextureView v : views) {
 				if (v.isClosed()) {
+					return false;
+				}
+			}
+			for (WebGpuSampler s : samplers) {
+				if (s.isClosed()) {
 					return false;
 				}
 			}
@@ -2200,6 +2246,7 @@ final class WebGpuRenderPass implements RenderPassBackend {
 		WebGpuNatives.bindGroupBegin();
 		List<GpuBuffer> buffers = new ArrayList<>(4);
 		List<WebGpuTextureView> views = new ArrayList<>(4);
+		List<WebGpuSampler> samplers = new ArrayList<>(4);
 		for (int i = 0; i < v.bindings.length; i++) {
 			int binding = v.bindings[i];
 			int ui = v.uniformIndex[i];
@@ -2237,6 +2284,9 @@ final class WebGpuRenderPass implements RenderPassBackend {
 					boolean useDummy = t == null || (v.depthTexture[i] && ((WebGpuSampler) t.sampler()).filtering);
 					WebGpuSampler sampler = useDummy ? device.dummySampler : (WebGpuSampler) t.sampler();
 					sampler.boundInGroup = true;
+					if (!useDummy) {
+						samplers.add(sampler);
+					}
 					WebGpuNatives.bindGroupSampler(binding, sampler.handle);
 				}
 				case WebGpuPipeline.KIND_TEXTURE_CUBE -> {
@@ -2272,6 +2322,6 @@ final class WebGpuRenderPass implements RenderPassBackend {
 				}
 			}
 		}
-		return new BindGroup(WebGpuNatives.bindGroupEnd(v.layout), buffers, views);
+		return new BindGroup(WebGpuNatives.bindGroupEnd(v.layout), buffers, views, samplers);
 	}
 }

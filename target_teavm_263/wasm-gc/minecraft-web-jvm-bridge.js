@@ -699,10 +699,14 @@
 		}
 
 		function rawSet(norm, encoded) {
-			memFiles[norm] = encoded;
 			if (lsAvailable) {
-				try { root.localStorage.setItem(FS_PREFIX + norm, encoded); } catch (e) {}
+				try {
+					root.localStorage.setItem(FS_PREFIX + norm, encoded);
+					delete memFiles[norm];
+					return;
+				} catch (e) {}
 			}
+			memFiles[norm] = encoded;
 		}
 
 		function rawRemove(norm) {
@@ -1435,6 +1439,28 @@
 					if (cse && cse.modId === mid) { ctx._clientStartedFns.splice(csi, 1); }
 				}
 			}
+			if ((!ctx._clientStartedFns || ctx._clientStartedFns.length === 0) && ctx._unregClientStartedHook) {
+				ctx._unregClientStartedHook();
+				ctx._unregClientStartedHook = null;
+			}
+			// Strip listeners registered by this mod on tracked Fabric Event instances
+			if (ctx._fabricEvents && ctx._fabricEvents.length > 0) {
+				for (var fei = 0; fei < ctx._fabricEvents.length; fei++) {
+					var fev = ctx._fabricEvents[fei];
+					var fMods = fev && fev._listenerModIds;
+					if (!fMods || fMods.length === 0) { continue; }
+					var fChanged = false;
+					for (var fli = fMods.length - 1; fli >= 0; fli--) {
+						if (fMods[fli] === mid) {
+							fMods.splice(fli, 1);
+							if (fev._listeners && fli < fev._listeners.length) { fev._listeners.splice(fli, 1); }
+							if (fev._fastListeners && fli < fev._fastListeners.length) { fev._fastListeners.splice(fli, 1); }
+							fChanged = true;
+						}
+					}
+					if (fChanged) { fev._cachedInvoker = null; }
+				}
+			}
 			// Clean up key mappings registered by this mod so reloads don't accumulate mappings
 			for (var ki = InputState.registeredMappings.length - 1; ki >= 0; ki--) {
 				var km = InputState.registeredMappings[ki];
@@ -1451,7 +1477,7 @@
 					ctx._unregCmdHook = null;
 				}
 			}
-			// Roll back any Tier-3 bridged-method weaves registered by this mod
+			// Roll back any Tier-3 bridged-method weaves, duck interfaces/methods, and @Accessor/@Invoker patches
 			if (ctx._bridgedWeaveRollbacks && ctx._bridgedWeaveRollbacks[mid]) {
 				var rbs = ctx._bridgedWeaveRollbacks[mid];
 				for (var rbi = rbs.length - 1; rbi >= 0; rbi--) {
@@ -1465,6 +1491,31 @@
 					if (ctx.deferredMixins[dli] && ctx.deferredMixins[dli].modId === mid) {
 						ctx.deferredMixins.splice(dli, 1);
 					}
+				}
+			}
+			// Prune per-mod error dedupe, invoked custom entrypoints, and mod-owned registries/conditions
+			if (ctx._loggedHookErrors) {
+				var errPfx = mid + "|";
+				var errKs = Object.keys(ctx._loggedHookErrors);
+				for (var ei = 0; ei < errKs.length; ei++) {
+					if (errKs[ei].indexOf(errPfx) === 0) { delete ctx._loggedHookErrors[errKs[ei]]; }
+				}
+			}
+			if (ctx._invokedCustomEntrypoints) {
+				var epNeedle = "|" + mid + "|";
+				var epKs = Object.keys(ctx._invokedCustomEntrypoints);
+				for (var epi = 0; epi < epKs.length; epi++) {
+					if (epKs[epi].indexOf(epNeedle) >= 0) { delete ctx._invokedCustomEntrypoints[epKs[epi]]; }
+				}
+			}
+			var regTables = [ctx._dynamicRegistries, ctx._customRegistries, ctx._resourceConditions];
+			for (var rti = 0; rti < regTables.length; rti++) {
+				var rtMap = regTables[rti];
+				if (!rtMap) { continue; }
+				var rtKs = Object.keys(rtMap);
+				for (var rki = 0; rki < rtKs.length; rki++) {
+					var rVal = rtMap[rtKs[rki]];
+					if (rVal && rVal._modId === mid) { delete rtMap[rtKs[rki]]; }
 				}
 			}
 			// Also clean localHooks if fallback registry was used
@@ -4485,7 +4536,69 @@
 		idMapMethods["<init>(Ljava/util/Map;)V"] = function (m) { this._entries = []; this._identity = true; mapResetIdx(this); if (m) { mapMethods.putAll.call(this, m); } };
 		idMapMethods["<init>"] = function (a) { this._entries = []; this._identity = true; mapResetIdx(this); if (a && typeof a === "object" && (Array.isArray(a._entries) || typeof a.entrySet === "function")) { mapMethods.putAll.call(this, a); } };
 		ctx.regClass("java/util/IdentityHashMap", { superName: "java/util/AbstractMap", interfaces: ["java/util/Map"], methods: idMapMethods });
-		ctx.regClass("java/util/WeakHashMap", { superName: "java/util/AbstractMap", interfaces: ["java/util/Map"], methods: mapMethods });
+		var weakMapMethods = Object.assign({}, mapMethods);
+		function wmGet(self) {
+			if (!self._wm && typeof WeakMap === "function") { self._wm = new WeakMap(); }
+			return self._wm;
+		}
+		function isWeakKey(k) { return k !== null && k !== undefined && (typeof k === "object" || typeof k === "function"); }
+		weakMapMethods["<init>()V"] = function () { this._entries = []; this._wm = typeof WeakMap === "function" ? new WeakMap() : null; mapResetIdx(this); };
+		weakMapMethods["<init>(I)V"] = weakMapMethods["<init>()V"];
+		weakMapMethods["<init>(IF)V"] = weakMapMethods["<init>()V"];
+		weakMapMethods["<init>(Ljava/util/Map;)V"] = function (m) { weakMapMethods["<init>()V"].call(this); if (m) { weakMapMethods.putAll.call(this, m); } };
+		weakMapMethods["<init>"] = function (a) { weakMapMethods["<init>()V"].call(this); if (a && typeof a === "object" && (Array.isArray(a._entries) || typeof a.entrySet === "function")) { weakMapMethods.putAll.call(this, a); } };
+		addOverloads(weakMapMethods, function (k, v) {
+			var wm = wmGet(this);
+			if (wm && isWeakKey(k)) {
+				var prev = wm.has(k) ? wm.get(k) : null;
+				wm.set(k, v);
+				return prev;
+			}
+			return mapMethods.put.call(this, k, v);
+		}, ["put", "put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"]);
+		addOverloads(weakMapMethods, function (k) {
+			var wm = wmGet(this);
+			if (wm && isWeakKey(k)) { return wm.has(k) ? wm.get(k) : null; }
+			return mapMethods.get.call(this, k);
+		}, ["get", "get(Ljava/lang/Object;)Ljava/lang/Object;"]);
+		addOverloads(weakMapMethods, function (k, def) {
+			var wm = wmGet(this);
+			if (wm && isWeakKey(k)) { return wm.has(k) ? wm.get(k) : def; }
+			return mapMethods.getOrDefault.call(this, k, def);
+		}, ["getOrDefault", "getOrDefault(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"]);
+		addOverloads(weakMapMethods, function (k) {
+			var wm = wmGet(this);
+			if (wm && isWeakKey(k)) { return wm.has(k); }
+			return mapMethods.containsKey.call(this, k);
+		}, ["containsKey", "containsKey(Ljava/lang/Object;)Z"]);
+		addOverloads(weakMapMethods, function (k) {
+			var wm = wmGet(this);
+			if (wm && isWeakKey(k)) {
+				var prev = wm.has(k) ? wm.get(k) : null;
+				wm.delete(k);
+				return prev;
+			}
+			return mapMethods.remove.call(this, k);
+		}, ["remove", "remove(Ljava/lang/Object;)Ljava/lang/Object;"]);
+		addOverloads(weakMapMethods, function (k, fn) {
+			var wm = wmGet(this);
+			if (wm && isWeakKey(k)) {
+				if (wm.has(k)) {
+					var ex = wm.get(k);
+					if (ex !== null && ex !== undefined) { return ex; }
+				}
+				var nv = invokeJavaCallback(rt, fn, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", [k]);
+				if (nv !== null && nv !== undefined) { wm.set(k, nv); }
+				return nv;
+			}
+			return mapMethods.computeIfAbsent.call(this, k, fn);
+		}, ["computeIfAbsent", "computeIfAbsent(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;"]);
+		addOverloads(weakMapMethods, function () {
+			if (typeof WeakMap === "function") { this._wm = new WeakMap(); }
+			mapEntries(this).length = 0;
+			mapResetIdx(this);
+		}, ["clear", "clear()V"]);
+		ctx.regClass("java/util/WeakHashMap", { superName: "java/util/AbstractMap", interfaces: ["java/util/Map"], methods: weakMapMethods });
 		ctx.regClass("java/util/concurrent/ConcurrentMap", { isInterface: true, interfaces: ["java/util/Map"] });
 		var chmStatics = {};
 		addOverloads(chmStatics, function () {
@@ -5728,9 +5841,23 @@
 		});
 		ctx.regClass("java/lang/ref/Reference", {
 			methods: {
-				"<init>": function (v) { this._ref = v; },
-				get: function () { return this._ref !== undefined ? this._ref : null; },
-				clear: function () { this._ref = null; }
+				"<init>": function (v) {
+					if (v !== null && v !== undefined && (typeof v === "object" || typeof v === "function") && typeof WeakRef === "function") {
+						this._wref = new WeakRef(v);
+						this._ref = null;
+					} else {
+						this._wref = null;
+						this._ref = v;
+					}
+				},
+				get: function () {
+					if (this._wref) {
+						var d = this._wref.deref();
+						return d !== undefined ? d : null;
+					}
+					return this._ref !== undefined ? this._ref : null;
+				},
+				clear: function () { this._wref = null; this._ref = null; }
 			}
 		});
 		ctx.regClass("java/lang/ref/WeakReference", { superName: "java/lang/ref/Reference" });
@@ -7685,22 +7812,28 @@
 		});
 
 		function createFabricEvent(onReg, invokerFactory) {
-			return ctx.makeObj("net/fabricmc/fabric/api/event/Event", {
+			var ev = ctx.makeObj("net/fabricmc/fabric/api/event/Event", {
 				_listeners: [],
 				_fastListeners: [],
+				_listenerModIds: [],
 				_cachedInvoker: null,
 				_onRegister: onReg || null,
 				_invokerFactory: invokerFactory || null
 			});
+			if (!ctx._fabricEvents) { ctx._fabricEvents = []; }
+			ctx._fabricEvents.push(ev);
+			return ev;
 		}
 		var eventMethods = {
 			register: function (a, b) {
 				var listener = arguments.length >= 2 ? b : a;
 				if (!this._listeners) { this._listeners = []; }
 				if (!this._fastListeners) { this._fastListeners = []; }
+				if (!this._listenerModIds) { this._listenerModIds = []; }
 				if (listener) {
 					this._listeners.push(listener);
 					this._fastListeners.push(compileFastCallbackInvoker(rt, listener, ["run", "accept", "apply", "onEvent"], null, -1));
+					this._listenerModIds.push((rt && rt.currentModId) ? String(rt.currentModId) : "");
 					this._cachedInvoker = null;
 					if (typeof this._onRegister === "function") { this._onRegister(listener); }
 				}
@@ -7916,9 +8049,19 @@
 
 		var noopFabricEv = createFabricEvent(function () {});
 		function drainClientStarted(targetCtx) {
-			if (!targetCtx || !targetCtx._clientStartedFns || targetCtx._clientStartedFns.length === 0) { return; }
+			if (!targetCtx || !targetCtx._clientStartedFns || targetCtx._clientStartedFns.length === 0) {
+				if (targetCtx && targetCtx._unregClientStartedHook) {
+					targetCtx._unregClientStartedHook();
+					targetCtx._unregClientStartedHook = null;
+				}
+				return;
+			}
 			var queue = targetCtx._clientStartedFns.slice();
 			targetCtx._clientStartedFns.length = 0;
+			if (targetCtx._unregClientStartedHook) {
+				targetCtx._unregClientStartedHook();
+				targetCtx._unregClientStartedHook = null;
+			}
 			var mc = getMinecraftInstance(targetCtx);
 			for (var i = 0; i < queue.length; i++) {
 				var fn = typeof queue[i] === "function" ? queue[i] : (queue[i] && queue[i].fn);
@@ -7928,13 +8071,18 @@
 			}
 		}
 		ctx._drainClientStarted = function () { drainClientStarted(ctx); };
+		ctx._ensureClientStartedDrainHook = function () {
+			if (!ctx._unregClientStartedHook) {
+				ctx._unregClientStartedHook = registerHookOn(ctx, "__fabric_lifecycle__", "tickStart", function () { drainClientStarted(ctx); });
+			}
+		};
 		var clientStartedEv = createFabricEvent(function (l) {
 			if (l) {
 				var ownerId = (rt && rt.currentModId) || "__fabric_lifecycle__";
 				var inv = compileFastCallbackInvoker(rt, l, ["onClientStarted", "accept"], "(Lnet/minecraft/client/Minecraft;)V", 1);
 				ctx._clientStartedFns = ctx._clientStartedFns || [];
 				ctx._clientStartedFns.push({ modId: ownerId, fn: inv });
-				registerHookOn(ctx, ownerId, "tickStart", function () { drainClientStarted(ctx); });
+				ctx._ensureClientStartedDrainHook();
 			}
 		});
 		var clientStoppingEv = createFabricEvent(function (l) {
@@ -8072,11 +8220,11 @@
 			staticMethods: {
 				register: function (key, codec) {
 					var k = key && key._id ? javaToString(rt, key._id) : String(key);
-					ctx._dynamicRegistries[k] = { key: key, codec: codec, synced: false };
+					ctx._dynamicRegistries[k] = { key: key, codec: codec, synced: false, _modId: (rt && rt.currentModId) ? String(rt.currentModId) : "" };
 				},
 				registerSynced: function (key, codec) {
 					var k = key && key._id ? javaToString(rt, key._id) : String(key);
-					ctx._dynamicRegistries[k] = { key: key, codec: codec, synced: true };
+					ctx._dynamicRegistries[k] = { key: key, codec: codec, synced: true, _modId: (rt && rt.currentModId) ? String(rt.currentModId) : "" };
 				},
 				getDynamicRegistries: function () { return ctx.makeObj("java/util/ArrayList", { _arr: [] }); }
 			}
@@ -8119,6 +8267,7 @@
 					var reg = ctx.makeObj("net/minecraft/core/MappedRegistry", {
 						_regName: keyStr,
 						_key: rk,
+						_modId: (rt && rt.currentModId) ? String(rt.currentModId) : "",
 						_map: ctx.makeObj("java/util/LinkedHashMap", { _entries: [] }),
 						_addedEv: createFabricEvent(null)
 					});
@@ -8215,6 +8364,7 @@
 			staticMethods: {
 				register: function (type) {
 					var k = type && type._id ? javaToString(rt, type._id) : String(type);
+					if (type && typeof type === "object" && rt && rt.currentModId) { type._modId = String(rt.currentModId); }
 					ctx._resourceConditions[k] = type;
 				},
 				get: function (id) { return ctx._resourceConditions[javaToString(rt, id)] || null; },
@@ -9078,7 +9228,12 @@
 	}
 
 	function makeScreenObj(ctx, name, title) {
-		if (!name) { return null; }
+		if (!name) {
+			ctx._cachedScreenObj = null;
+			ctx._cachedScreenName = "";
+			ctx._cachedScreenTitle = "";
+			return null;
+		}
 		var win = getWindowInstance(ctx);
 		var w = win.getGuiScaledWidth();
 		var h = win.getGuiScaledHeight();
@@ -9308,9 +9463,19 @@
 			if (ctx._overlayVisible || ctx._overlayDirty || ctx._cmdPrevCount > 0) {
 				c2d.clearRect(0, 0, ov.width, ov.height);
 			}
+			if (ov.width !== 0 || ov.height !== 0) {
+				ov.width = 0;
+				ov.height = 0;
+			}
 			if (ov.style && ov.style.display !== "none") {
 				ov.style.display = "none";
 			}
+		}
+		if (ctx._cmdCurStr) {
+			for (var i = 0; i < ctx._cmdCurCount; i++) { ctx._cmdCurStr[i] = null; }
+		}
+		if (ctx._cmdPrevStr) {
+			for (var j = 0; j < ctx._cmdPrevCount; j++) { ctx._cmdPrevStr[j] = null; }
 		}
 		ctx._overlayVisible = false;
 		ctx._overlayDirty = false;
@@ -10091,23 +10256,112 @@
 				exists: function () { return false; }
 			}
 		});
+		function guavaDurationMs(dur, unit) {
+			if (dur && typeof dur === "object" && typeof dur.toMillis === "function") {
+				return toNum(dur.toMillis());
+			}
+			var n = toNum(dur);
+			if (!(n > 0)) { return 0; }
+			if (unit && typeof unit === "object") {
+				if (typeof unit.toMillis === "function") { return toNum(unit.toMillis(n)); }
+				var uName = String(unit._enumName || unit.name || "");
+				if (uName === "NANOSECONDS") { return n / 1e6; }
+				if (uName === "MICROSECONDS") { return n / 1e3; }
+				if (uName === "MILLISECONDS") { return n; }
+				if (uName === "SECONDS") { return n * 1000; }
+				if (uName === "MINUTES") { return n * 60000; }
+				if (uName === "HOURS") { return n * 3600000; }
+				if (uName === "DAYS") { return n * 86400000; }
+			}
+			return n;
+		}
+		function guavaCacheMap(self) {
+			return self._map || (self._map = ctx.makeObj("java/util/HashMap", { _entries: [] }));
+		}
+		function guavaCachePrune(self, now) {
+			var m = self._map;
+			if (!m) { return; }
+			var hm = ctx.nativeDefs["java/util/HashMap"].methods;
+			var ts = self._timestamps;
+			var expMs = self._expireMs | 0;
+			if (expMs > 0 && ts && m._entries && m._entries.length > 0) {
+				var es = m._entries;
+				for (var i = es.length - 1; i >= 0; i--) {
+					var ek = es[i][0];
+					var t = ts.get(ek);
+					if (t !== undefined && (now - t) > expMs) {
+						hm.remove.call(m, ek);
+						ts.delete(ek);
+					}
+				}
+			}
+			var maxSz = self._maxSize | 0;
+			if (maxSz > 0 && m._entries) {
+				while (m._entries.length > maxSz) {
+					var oldestKey = m._entries[0][0];
+					hm.remove.call(m, oldestKey);
+					if (ts) { ts.delete(oldestKey); }
+				}
+			}
+		}
 		ctx.regClass("com/google/common/cache/Cache", {
 			isInterface: true,
 			methods: {
-				getIfPresent: function (k) { var m = this._map || (this._map = ctx.makeObj("java/util/HashMap", { _entries: [] })); return ctx.nativeDefs["java/util/HashMap"].methods.get.call(m, k); },
-				put: function (k, v) { var m = this._map || (this._map = ctx.makeObj("java/util/HashMap", { _entries: [] })); ctx.nativeDefs["java/util/HashMap"].methods.put.call(m, k, v); },
-				invalidate: function (k) { if (this._map) { ctx.nativeDefs["java/util/HashMap"].methods.remove.call(this._map, k); } },
-				invalidateAll: function () { if (this._map) { ctx.nativeDefs["java/util/HashMap"].methods.clear.call(this._map); } },
-				asMap: function () { return this._map || (this._map = ctx.makeObj("java/util/HashMap", { _entries: [] })); },
+				getIfPresent: function (k) {
+					var m = guavaCacheMap(this);
+					var hm = ctx.nativeDefs["java/util/HashMap"].methods;
+					var val = hm.get.call(m, k);
+					if (val !== null && val !== undefined && (this._expireMs | 0) > 0 && this._timestamps) {
+						var now = Date.now();
+						var t = this._timestamps.get(k);
+						if (t !== undefined && (now - t) > this._expireMs) {
+							hm.remove.call(m, k);
+							this._timestamps.delete(k);
+							return null;
+						}
+						if (this._expireOnAccess) { this._timestamps.set(k, now); }
+					}
+					return val;
+				},
+				put: function (k, v) {
+					var m = guavaCacheMap(this);
+					var hm = ctx.nativeDefs["java/util/HashMap"].methods;
+					hm.put.call(m, k, v);
+					var now = (this._expireMs | 0) > 0 ? Date.now() : 0;
+					if (now > 0) {
+						if (!this._timestamps) { this._timestamps = new Map(); }
+						this._timestamps.set(k, now);
+					}
+					if ((this._maxSize | 0) > 0 || now > 0) { guavaCachePrune(this, now); }
+				},
+				invalidate: function (k) {
+					if (this._map) { ctx.nativeDefs["java/util/HashMap"].methods.remove.call(this._map, k); }
+					if (this._timestamps) { this._timestamps.delete(k); }
+				},
+				invalidateAll: function () {
+					if (this._map) { ctx.nativeDefs["java/util/HashMap"].methods.clear.call(this._map); }
+					if (this._timestamps) { this._timestamps.clear(); }
+				},
+				asMap: function () { return guavaCacheMap(this); },
 				size: function () { return makeLong(ctx, this._map ? ctx.nativeDefs["java/util/HashMap"].methods.size.call(this._map) : 0); }
 			}
 		});
 		ctx.regClass("com/google/common/cache/CacheBuilder", {
 			methods: {
-				maximumSize: function () { return this; }, expireAfterWrite: function () { return this; },
-				expireAfterAccess: function () { return this; }, weakKeys: function () { return this; },
+				maximumSize: function (n) { this._maxSize = Math.max(0, toInt(n)); return this; },
+				expireAfterWrite: function (d, u) { this._expireMs = Math.max(0, guavaDurationMs(d, u) | 0); this._expireOnAccess = false; return this; },
+				expireAfterAccess: function (d, u) { this._expireMs = Math.max(0, guavaDurationMs(d, u) | 0); this._expireOnAccess = true; return this; },
+				weakKeys: function () { return this; },
 				weakValues: function () { return this; }, concurrencyLevel: function () { return this; },
-				build: function () { return ctx.makeObj("com/google/common/cache/Cache", { _map: ctx.makeObj("java/util/HashMap", { _entries: [] }) }); }
+				build: function () {
+					return ctx.makeObj("com/google/common/cache/Cache", {
+						_map: ctx.makeObj("java/util/HashMap", { _entries: [] }),
+						_maxSize: this._maxSize || 0,
+						_expireMs: this._expireMs || 0,
+						_expireOnAccess: !!this._expireOnAccess,
+						_timestamps: (this._expireMs || 0) > 0 ? new Map() : null
+					});
+				}
 			},
 			staticMethods: { newBuilder: function () { return ctx.makeObj("com/google/common/cache/CacheBuilder", {}); } }
 		});
@@ -14127,7 +14381,10 @@
 	}
 
 	function releaseCir(ctx) {
-		ctx._cirDepth--;
+		var d = --ctx._cirDepth;
+		if (d >= 0 && d < 2 && ctx._cirPool && ctx._cirPool[d]) {
+			ctx._cirPool[d]._returnValue = null;
+		}
 	}
 
 	// Pre-compiled Mixin parameter plan opcodes (parsed ONCE at attachMixins time)
@@ -15421,7 +15678,14 @@
 				else { patchMethods[kName] = wrapped; hasPatchM = true; }
 				recordBridgedRollback(function () {
 					if (hadPrev) { bucket[kName] = prevFn; } else { delete bucket[kName]; }
-					if (rt && typeof rt.registerNativeClass === "function") {
+					var nCls = rt && rt.nativeClasses && typeof rt.nativeClasses.get === "function" ? rt.nativeClasses.get(canonTarget) : null;
+					if (nCls) {
+						var nb = isStaticBucket ? nCls.staticMethods : nCls.methods;
+						if (nb) {
+							if (hadPrev) { nb[kName] = prevFn; } else { delete nb[kName]; }
+						}
+						if (typeof rt._invalidateCaches === "function") { rt._invalidateCaches(); }
+					} else if (rt && typeof rt.registerNativeClass === "function") {
 						var rbSpec = {};
 						if (isStaticBucket) {
 							rbSpec.staticMethods = {};
@@ -15622,6 +15886,26 @@
 								if (hasDuckPatch) { patchSpec.methods = duckPatch; }
 								rt.registerNativeClass(curTarget, patchSpec);
 							}
+							if (addedIfaces.length > 0 || hasDuckPatch) {
+								(function (rbTarget, rbDef, rbIfaces, rbKeys) {
+									recordBridgedRollback(function () {
+										var nCls = rt && rt.nativeClasses && typeof rt.nativeClasses.get === "function" ? rt.nativeClasses.get(rbTarget) : null;
+										for (var ii = 0; ii < rbIfaces.length; ii++) {
+											var ix = rbDef.interfaces.indexOf(rbIfaces[ii]);
+											if (ix >= 0) { rbDef.interfaces.splice(ix, 1); }
+											if (nCls && Array.isArray(nCls.interfaces)) {
+												var nix = nCls.interfaces.indexOf(rbIfaces[ii]);
+												if (nix >= 0) { nCls.interfaces.splice(nix, 1); }
+											}
+										}
+										for (var ki = 0; ki < rbKeys.length; ki++) {
+											delete rbDef.methods[rbKeys[ki]];
+											if (nCls && nCls.methods) { delete nCls.methods[rbKeys[ki]]; }
+										}
+										if (rt && typeof rt._invalidateCaches === "function") { rt._invalidateCaches(); }
+									});
+								})(curTarget, tgtDef, addedIfaces.slice(), Object.keys(duckPatch));
+							}
 						}
 						if (curTarget === "net/minecraft/client/gui/screens/Screen" ||
 							curTarget === "net/minecraft/client/gui/screens/TitleScreen" ||
@@ -15735,13 +16019,15 @@
 							continue;
 						}
 						var targetDef = ctx.nativeDefs[targetCls] || ctx.regClass(targetCls, {});
+						var addedAccIface = false;
 						if (isMixinIface && targetDef.interfaces.indexOf(mixinName) < 0) {
 							targetDef.interfaces.push(mixinName);
+							addedAccIface = true;
 							if (rt && typeof rt.registerNativeClass === "function") {
 								rt.registerNativeClass(targetCls, { interfaces: targetDef.interfaces.slice() });
 							}
 						}
-						(function (tCls, tDef, methName, methDesc, mem, isAcc, setFlag, ctorFlag, methStatic, mxClsObj) {
+						(function (tCls, tDef, methName, methDesc, mem, isAcc, setFlag, ctorFlag, methStatic, mxClsObj, rmIfaceName) {
 							var mappedMem = (rt && typeof rt.resolveMemberAlias === "function")
 								? rt.resolveMemberAlias(tCls, mem) : mem;
 							var fn = function (arg) {
@@ -15800,19 +16086,42 @@
 								return null;
 							};
 							var wrappedFn = methDesc.slice(-2) === ")Z" ? wrapJvmBoolFn(fn) : fn;
-							targetDef.methods[methName] = wrappedFn;
-							targetDef.methods[methName + methDesc] = wrappedFn;
+							var fullKey = methName + methDesc;
+							var hadBare = Object.prototype.hasOwnProperty.call(tDef.methods, methName);
+							var prevBare = hadBare ? tDef.methods[methName] : undefined;
+							var hadFull = Object.prototype.hasOwnProperty.call(tDef.methods, fullKey);
+							var prevFull = hadFull ? tDef.methods[fullKey] : undefined;
+							tDef.methods[methName] = wrappedFn;
+							tDef.methods[fullKey] = wrappedFn;
 							if (mxClsObj && mxClsObj.methods) {
-								mxClsObj.methods[methName + methDesc] = wrappedFn;
+								mxClsObj.methods[fullKey] = wrappedFn;
 								mxClsObj.methods[methName] = wrappedFn;
 							}
 							if (rt && typeof rt.registerNativeClass === "function") {
 								var mPatch = {};
 								mPatch[methName] = wrappedFn;
-								mPatch[methName + methDesc] = wrappedFn;
+								mPatch[fullKey] = wrappedFn;
 								rt.registerNativeClass(tCls, { methods: mPatch });
 							}
-						})(targetCls, targetDef, mName, mDesc, memberName || mName, !!accAnn, isSetter, isCtorInv, isStatic, shadowClsObj);
+							recordBridgedRollback(function () {
+								var nCls = rt && rt.nativeClasses && typeof rt.nativeClasses.get === "function" ? rt.nativeClasses.get(tCls) : null;
+								if (hadBare) { tDef.methods[methName] = prevBare; } else { delete tDef.methods[methName]; }
+								if (hadFull) { tDef.methods[fullKey] = prevFull; } else { delete tDef.methods[fullKey]; }
+								if (nCls && nCls.methods) {
+									if (hadBare) { nCls.methods[methName] = prevBare; } else { delete nCls.methods[methName]; }
+									if (hadFull) { nCls.methods[fullKey] = prevFull; } else { delete nCls.methods[fullKey]; }
+								}
+								if (rmIfaceName) {
+									var ix = tDef.interfaces.indexOf(rmIfaceName);
+									if (ix >= 0) { tDef.interfaces.splice(ix, 1); }
+									if (nCls && Array.isArray(nCls.interfaces)) {
+										var nix = nCls.interfaces.indexOf(rmIfaceName);
+										if (nix >= 0) { nCls.interfaces.splice(nix, 1); }
+									}
+								}
+								if (rt && typeof rt._invalidateCaches === "function") { rt._invalidateCaches(); }
+							});
+						})(targetCls, targetDef, mName, mDesc, memberName || mName, !!accAnn, isSetter, isCtorInv, isStatic, shadowClsObj, addedAccIface ? mixinName : null);
 						attachedAnyMember = true;
 						attached.push({ mixin: mixinName, target: targetCls, method: mName, annotation: accAnn ? "@Accessor" : "@Invoker", hook: "accessor:" + (memberName || mName) });
 					}
@@ -16011,15 +16320,20 @@
 									}
 									return ev && ev.returnValue !== undefined ? ev.returnValue : retVal;
 								} finally {
-									if (useReuse) { busy = false; }
+									if (useReuse) {
+										for (var rci = compiledOffset; rci < reusableCompiledArgs.length; rci++) { reusableCompiledArgs[rci] = undefined; }
+										for (var rpi = 0; rpi < reusablePlainArgs.length; rpi++) { reusablePlainArgs[rpi] = undefined; }
+										busy = false;
+									}
 									if (acquiredKind === 1) { releaseCi(ctx); }
 									else if (acquiredKind === 2) { releaseCir(ctx); }
 								}
 							};
 
 							if (hkName === "clientStarted") {
-								if (!ctx._clientStartedQueue) { ctx._clientStartedQueue = []; }
-								ctx._clientStartedQueue.push({ modId: modId, fn: function () { hookFn({}); } });
+								if (!ctx._clientStartedFns) { ctx._clientStartedFns = []; }
+								ctx._clientStartedFns.push({ modId: modId, fn: function () { hookFn({}); } });
+								if (typeof ctx._ensureClientStartedDrainHook === "function") { ctx._ensureClientStartedDrainHook(); }
 							} else {
 								registerHookOn(ctx, modId, hkName, hookFn);
 							}
@@ -16337,12 +16651,20 @@
 		}
 	}
 
+	function resetWorldSingletons(ctx) {
+		if (!ctx) { return; }
+		ctx.playerSingleton = null;
+		ctx.levelSingleton = null;
+		ctx.foodDataSingleton = null;
+	}
+
 	function attachLiveEventPump(ctx) {
 		if (ctx.pumpInstalled) { return; }
 		var em = ctx.eagler();
 		if (!em || typeof em.onTick !== "function") {
 			// Retry shortly in browser environments until WebMods.install() populates window.EaglerMods
-			if (typeof window !== "undefined" && typeof window.addEventListener === "function" && typeof setTimeout === "function") {
+			ctx._pumpRetries = (ctx._pumpRetries || 0) + 1;
+			if (ctx._pumpRetries <= 80 && typeof window !== "undefined" && typeof window.addEventListener === "function" && typeof setTimeout === "function") {
 				setTimeout(function () { attachLiveEventPump(ctx); }, 250);
 			}
 			return;
@@ -16440,6 +16762,7 @@
 				ctx.cachedStateTime = 0;
 				ctx.refreshStateCache(null, -1);
 				fireHooks(ctx, "worldLeave", {});
+				resetWorldSingletons(ctx);
 			});
 		}
 	}
@@ -16496,7 +16819,16 @@
 				}
 			}
 			activeBridgeCtx = ctx;
-			if (InputState.activeRuntimes.indexOf(ctx) < 0) {
+			var replacedRt = false;
+			for (var ari = 0; ari < InputState.activeRuntimes.length; ari++) {
+				var existing = InputState.activeRuntimes[ari];
+				if (existing === ctx || (rt && existing && existing.rt === rt)) {
+					InputState.activeRuntimes[ari] = ctx;
+					replacedRt = true;
+					break;
+				}
+			}
+			if (!replacedRt) {
 				InputState.activeRuntimes.push(ctx);
 			}
 			var hadDefer = !!(rt && rt._deferInvalidate);
@@ -16775,6 +17107,9 @@
 		},
 		clearHudOverlay: function () {
 			if (activeBridgeCtx) { clearHudOverlayForCtx(activeBridgeCtx); }
+		},
+		resetWorldSingletons: function () {
+			if (activeBridgeCtx) { resetWorldSingletons(activeBridgeCtx); }
 		},
 		refreshStateCache: function (passedState, frameSeq) {
 			return activeBridgeCtx ? activeBridgeCtx.refreshStateCache(passedState, frameSeq) : null;

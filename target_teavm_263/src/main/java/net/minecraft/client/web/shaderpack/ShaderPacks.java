@@ -354,12 +354,12 @@ public final class ShaderPacks {
 	}
 
 	public static String accept(final String filename, final byte[] bytes) {
-		Map<String, byte[]> entries = WebZipPack.unzip(bytes);
-		if (entries == null) {
+		Set<String> entryNames = WebZipPack.entryNames(bytes);
+		if (entryNames == null) {
 			toast("Could not add " + filename, "Not a .zip file.");
 			return "not a zip";
 		}
-		if (ShaderPack.findRoot(entries.keySet()) == null) {
+		if (ShaderPack.findRoot(entryNames) == null) {
 			toast("Could not add " + filename, "No shaders/ folder inside: not a shader pack.");
 			return "not a shader pack";
 		}

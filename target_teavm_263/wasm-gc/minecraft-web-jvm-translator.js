@@ -937,18 +937,6 @@
 									slot: u2()
 								};
 							}
-						} else if (subName === "LocalVariableTypeTable") {
-							const lvCount = u2();
-							localVariableTypeTable = new Array(lvCount);
-							for (let lv = 0; lv < lvCount; lv++) {
-								localVariableTypeTable[lv] = {
-									startPc: u2(),
-									length: u2(),
-									name: cpUtf8(u2()),
-									signature: cpUtf8(u2()),
-									slot: u2()
-								};
-							}
 						} else if (subName === "LineNumberTable") {
 							const lnCount = u2();
 							lineNumberTable = new Array(lnCount);
@@ -1795,21 +1783,90 @@
 		return { prePcMap, replacePcMap, postPcMap, returnWeaves, wholeMethodWeaves, hasInline };
 	}
 
+	function makeNativeUnimplementedStub(retDefault) {
+		return function nativeUnimplementedStub() { return retDefault; };
+	}
+
+	function makeAbstractMethodTrap(rt, fqName) {
+		return function abstractMethodTrap() {
+			throw rt.makeException("java/lang/AbstractMethodError", fqName);
+		};
+	}
+
+	function emptyJvmMethod() { return undefined; }
+
+	function makeCompiledDirectWrapper(rt, directFn, totalArgs) {
+		let boundFn;
+		if (totalArgs === 0) {
+			boundFn = function compiledJvmFunction0(runtimeArg) {
+				const savedSd = COMPILED_HELPERS.sd;
+				try { return directFn(runtimeArg || rt); }
+				catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
+			};
+		} else if (totalArgs === 1) {
+			boundFn = function compiledJvmFunction1(runtimeArg, callArgs) {
+				const a = callArgs || EMPTY_ARGS;
+				const savedSd = COMPILED_HELPERS.sd;
+				try { return directFn(runtimeArg || rt, a[0]); }
+				catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
+			};
+		} else if (totalArgs === 2) {
+			boundFn = function compiledJvmFunction2(runtimeArg, callArgs) {
+				const a = callArgs || EMPTY_ARGS;
+				const savedSd = COMPILED_HELPERS.sd;
+				try { return directFn(runtimeArg || rt, a[0], a[1]); }
+				catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
+			};
+		} else if (totalArgs === 3) {
+			boundFn = function compiledJvmFunction3(runtimeArg, callArgs) {
+				const a = callArgs || EMPTY_ARGS;
+				const savedSd = COMPILED_HELPERS.sd;
+				try { return directFn(runtimeArg || rt, a[0], a[1], a[2]); }
+				catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
+			};
+		} else {
+			boundFn = function compiledJvmFunction4(runtimeArg, callArgs) {
+				const a = callArgs || EMPTY_ARGS;
+				const savedSd = COMPILED_HELPERS.sd;
+				try { return directFn(runtimeArg || rt, a[0], a[1], a[2], a[3]); }
+				catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
+			};
+		}
+		boundFn.__direct = directFn;
+		return boundFn;
+	}
+
+	function makeCompiledArrayWrapper(rt, arrayFn) {
+		const boundFn = function compiledJvmFunctionN(runtimeArg, callArgs) {
+			const savedSd = COMPILED_HELPERS.sd;
+			try { return arrayFn(runtimeArg || rt, callArgs); }
+			catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
+		};
+		boundFn.__direct = null;
+		return boundFn;
+	}
+
+	function makeWholeMethodWeaveWrapper(rt, kind, runFn, prevFn) {
+		if (kind === "Overwrite") {
+			return function overwrittenJvmMethod(runtimeArg, callArgs) {
+				return runFn(runtimeArg || rt, callArgs || EMPTY_ARGS, prevFn);
+			};
+		}
+		return function wrapMethodJvmMethod(runtimeArg, callArgs) {
+			return runFn(runtimeArg || rt, callArgs || EMPTY_ARGS, prevFn);
+		};
+	}
+
 	function compileJvmMethod(rt, cls, method) {
 		const isStatic = (method.accessFlags & ACC_STATIC) !== 0;
 		if (!method.code) {
 			if ((method.accessFlags & ACC_NATIVE) !== 0) {
-				const retDefault = defaultValueForDesc(parseMethodDescriptor(method.descriptor).ret);
-				return function nativeUnimplementedStub() {
-					return retDefault;
-				};
+				return makeNativeUnimplementedStub(defaultValueForDesc(parseMethodDescriptor(method.descriptor).ret));
 			}
 			if ((method.accessFlags & ACC_ABSTRACT) !== 0) {
-				return function abstractMethodTrap() {
-					throw rt.makeException("java/lang/AbstractMethodError", cls.name + "." + method.name + method.descriptor);
-				};
+				return makeAbstractMethodTrap(rt, cls.name + "." + method.name + method.descriptor);
 			}
-			return function emptyMethod() { return undefined; };
+			return emptyJvmMethod;
 		}
 
 		const code = method.code;
@@ -3367,65 +3424,18 @@
 		if (useDirectArgs) {
 			const directFactory = new Function("H", "C", "return function compiledDirect(rt, a0, a1, a2, a3) {\n" + body + "\n};");
 			const directFn = directFactory(COMPILED_HELPERS, C);
-			if (totalArgs === 0) {
-				boundFn = function compiledJvmFunction0(runtimeArg) {
-					const savedSd = COMPILED_HELPERS.sd;
-					try { return directFn(runtimeArg || rt); }
-					catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
-				};
-			} else if (totalArgs === 1) {
-				boundFn = function compiledJvmFunction1(runtimeArg, callArgs) {
-					const a = callArgs || EMPTY_ARGS;
-					const savedSd = COMPILED_HELPERS.sd;
-					try { return directFn(runtimeArg || rt, a[0]); }
-					catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
-				};
-			} else if (totalArgs === 2) {
-				boundFn = function compiledJvmFunction2(runtimeArg, callArgs) {
-					const a = callArgs || EMPTY_ARGS;
-					const savedSd = COMPILED_HELPERS.sd;
-					try { return directFn(runtimeArg || rt, a[0], a[1]); }
-					catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
-				};
-			} else if (totalArgs === 3) {
-				boundFn = function compiledJvmFunction3(runtimeArg, callArgs) {
-					const a = callArgs || EMPTY_ARGS;
-					const savedSd = COMPILED_HELPERS.sd;
-					try { return directFn(runtimeArg || rt, a[0], a[1], a[2]); }
-					catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
-				};
-			} else {
-				boundFn = function compiledJvmFunction4(runtimeArg, callArgs) {
-					const a = callArgs || EMPTY_ARGS;
-					const savedSd = COMPILED_HELPERS.sd;
-					try { return directFn(runtimeArg || rt, a[0], a[1], a[2], a[3]); }
-					catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
-				};
-			}
-			boundFn.__direct = directFn;
+			boundFn = makeCompiledDirectWrapper(rt, directFn, totalArgs);
 		} else {
 			const arrayFactory = new Function("H", "C", "return function compiledArgs(rt, args) {\n" + body + "\n};");
 			const arrayFn = arrayFactory(COMPILED_HELPERS, C);
-			boundFn = function compiledJvmFunctionN(runtimeArg, callArgs) {
-				const savedSd = COMPILED_HELPERS.sd;
-				try { return arrayFn(runtimeArg || rt, callArgs); }
-				catch (e) { COMPILED_HELPERS.sd = savedSd; throw e; }
-			};
-			boundFn.__direct = null;
+			boundFn = makeCompiledArrayWrapper(rt, arrayFn);
 		}
 		if (weavePlan && weavePlan.wholeMethodWeaves.length > 0) {
 			let wrapped = boundFn;
 			for (let wi = 0; wi < weavePlan.wholeMethodWeaves.length; wi++) {
 				const w = weavePlan.wholeMethodWeaves[wi];
-				const prevFn = wrapped;
-				if (w.kind === "Overwrite") {
-					wrapped = function overwrittenJvmMethod(runtimeArg, callArgs) {
-						return w.run(runtimeArg || rt, callArgs || EMPTY_ARGS, prevFn);
-					};
-				} else if (w.kind === "WrapMethod") {
-					wrapped = function wrapMethodJvmMethod(runtimeArg, callArgs) {
-						return w.run(runtimeArg || rt, callArgs || EMPTY_ARGS, prevFn);
-					};
+				if (w.kind === "Overwrite" || w.kind === "WrapMethod") {
+					wrapped = makeWholeMethodWeaveWrapper(rt, w.kind, w.run, wrapped);
 				}
 			}
 			wrapped.__direct = null;
@@ -9386,29 +9396,41 @@
 			});
 		}
 		if (!rt.nativeClasses.has("java/lang/ref/Reference")) {
+			const hasWeakRef = typeof WeakRef === "function";
+			const setRef = function (self, v, isWeak) {
+				if (v === undefined || v === null) { self._referent = null; self._wref = null; return; }
+				if (isWeak && hasWeakRef && typeof v === "object") { self._referent = null; self._wref = new WeakRef(v); }
+				else { self._referent = v; self._wref = null; }
+			};
+			const getRef = function (self) {
+				if (self._wref) { const v = self._wref.deref(); return v === undefined ? null : v; }
+				return self._referent === undefined ? null : self._referent;
+			};
 			rt.registerNativeClass("java/lang/ref/Reference", {
 				superName: "java/lang/Object",
 				methods: {
-					"<init>(Ljava/lang/Object;)V": function (v) { this._referent = v === undefined ? null : v; },
-					"<init>(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V": function (v) { this._referent = v === undefined ? null : v; },
-					"get()Ljava/lang/Object;": function () { return this._referent === undefined ? null : this._referent; },
-					"refersTo(Ljava/lang/Object;)Z": function (o) { return (this._referent === o) ? 1 : 0; },
-					"clear()V": function () { this._referent = null; },
+					"<init>(Ljava/lang/Object;)V": function (v) { setRef(this, v, false); },
+					"<init>(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V": function (v) { setRef(this, v, false); },
+					"get()Ljava/lang/Object;": function () { return getRef(this); },
+					"refersTo(Ljava/lang/Object;)Z": function (o) { return (getRef(this) === o) ? 1 : 0; },
+					"clear()V": function () { this._referent = null; this._wref = null; },
 					"enqueue()Z": function () { return 0; },
 					"isEnqueued()Z": function () { return 0; },
 					"reachabilityFence(Ljava/lang/Object;)V": function () {}
 				}
 			});
-		}
-		for (const refSub of ["java/lang/ref/WeakReference", "java/lang/ref/SoftReference", "java/lang/ref/PhantomReference"]) {
-			if (!rt.nativeClasses.has(refSub)) {
-				rt.registerNativeClass(refSub, {
-					superName: "java/lang/ref/Reference",
-					methods: {
-						"<init>(Ljava/lang/Object;)V": function (v) { this._referent = v === undefined ? null : v; },
-						"<init>(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V": function (v) { this._referent = v === undefined ? null : v; }
-					}
-				});
+			for (const refSub of ["java/lang/ref/WeakReference", "java/lang/ref/SoftReference", "java/lang/ref/PhantomReference"]) {
+				if (!rt.nativeClasses.has(refSub)) {
+					const isPhantom = refSub === "java/lang/ref/PhantomReference";
+					const isWeak = !isPhantom;
+					rt.registerNativeClass(refSub, {
+						superName: "java/lang/ref/Reference",
+						methods: {
+							"<init>(Ljava/lang/Object;)V": function (v) { setRef(this, isPhantom ? null : v, isWeak); },
+							"<init>(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V": function (v) { setRef(this, isPhantom ? null : v, isWeak); }
+						}
+					});
+				}
 			}
 		}
 
@@ -10820,6 +10842,21 @@
 		const annotationProxyCache = new WeakMap();
 		const identityHashes = new WeakMap();
 		const patchedIntrinsicClasses = new Set();
+		const patchedIntrinsicCounts = new Map();
+		function incPatchedIntrinsic(canonCls) {
+			const c = (patchedIntrinsicCounts.get(canonCls) || 0) + 1;
+			patchedIntrinsicCounts.set(canonCls, c);
+			patchedIntrinsicClasses.add(canonCls);
+		}
+		function decPatchedIntrinsic(canonCls) {
+			const c = (patchedIntrinsicCounts.get(canonCls) || 0) - 1;
+			if (c <= 0) {
+				patchedIntrinsicCounts.delete(canonCls);
+				patchedIntrinsicClasses.delete(canonCls);
+			} else {
+				patchedIntrinsicCounts.set(canonCls, c);
+			}
+		}
 		const activeICs = [];
 		let systemClassLoaderObj = null;
 		let nextProxyId = 0;
@@ -11551,6 +11588,10 @@
 					parsed: null
 				};
 				definedClasses.set(synthName, synthCls);
+				if (this.currentModId) {
+					const lMo = getModOwned(this.currentModId);
+					if (lMo) lMo.classes.add(synthName);
+				}
 				const clsObj = this.getClassObject(synthName);
 				clsObj._lambdaSite = site;
 				site._lambdaClassObj = clsObj;
@@ -12856,10 +12897,11 @@
 				const hadPrev = Object.prototype.hasOwnProperty.call(cls.methods, key);
 				const prevFn = hadPrev ? cls.methods[key] : undefined;
 				cls.methods[key] = fn;
-				patchedIntrinsicClasses.add(canonCls);
+				incPatchedIntrinsic(canonCls);
 				this._recordMutation(modId, function () {
 					if (hadPrev) cls.methods[key] = prevFn;
 					else delete cls.methods[key];
+					decPatchedIntrinsic(canonCls);
 				});
 				invalidateCaches();
 				return true;
@@ -12878,7 +12920,7 @@
 				const prevCanon = hadCanon ? cls.methods[canonKey] : undefined;
 				cls.methods[key] = fn;
 				if (canonKey !== key) cls.methods[canonKey] = fn;
-				patchedIntrinsicClasses.add(canonCls);
+				incPatchedIntrinsic(canonCls);
 				this._recordMutation(modId, function () {
 					if (hadPrev) cls.methods[key] = prevFn;
 					else delete cls.methods[key];
@@ -12886,6 +12928,7 @@
 						if (hadCanon) cls.methods[canonKey] = prevCanon;
 						else delete cls.methods[canonKey];
 					}
+					decPatchedIntrinsic(canonCls);
 				});
 				invalidateCaches();
 				return true;
@@ -12943,7 +12986,10 @@
 						if (cmk !== mk) delete cls.methods[cmk];
 					});
 				}
-				patchedIntrinsicClasses.add(canonCls);
+				incPatchedIntrinsic(canonCls);
+				this._recordMutation(mid, function () {
+					decPatchedIntrinsic(canonCls);
+				});
 				invalidateCaches();
 				return true;
 			},
@@ -13537,20 +13583,22 @@
 			registerHook(modId, hookName, fn) {
 				if (typeof fn !== "function") return function () {};
 				const mid = String(modId || this.currentModId || "unknown");
-				let list = hooks.get(hookName);
-				if (!list) {
-					list = [];
-					hooks.set(hookName, list);
-				}
+				const prev = hooks.get(hookName);
 				const entry = { modId: mid, fn };
-				list.push(entry);
+				const next = prev ? prev.concat(entry) : [entry];
+				hooks.set(hookName, next);
 				return function unregisterOne() {
 					const arr = hooks.get(hookName);
 					if (!arr) return;
 					const idx = arr.indexOf(entry);
 					if (idx >= 0) {
-						arr.splice(idx, 1);
-						if (arr.length === 0) hooks.delete(hookName);
+						if (arr.length === 1) {
+							hooks.delete(hookName);
+						} else {
+							const copy = arr.slice();
+							copy.splice(idx, 1);
+							hooks.set(hookName, copy);
+						}
 					}
 				};
 			},
@@ -13558,17 +13606,21 @@
 			unregisterMod(modId) {
 				const mid = String(modId);
 				for (const [hookName, list] of hooks.entries()) {
-					for (let i = list.length - 1; i >= 0; i--) {
-						if (list[i].modId === mid) {
-							list.splice(i, 1);
-						}
+					let removedAny = false;
+					for (let i = 0; i < list.length; i++) {
+						if (list[i].modId === mid) { removedAny = true; break; }
 					}
-					if (list.length === 0) {
-						hooks.delete(hookName);
+					if (!removedAny) continue;
+					const kept = [];
+					for (let i = 0; i < list.length; i++) {
+						if (list[i].modId !== mid) kept.push(list[i]);
 					}
+					if (kept.length === 0) hooks.delete(hookName);
+					else hooks.set(hookName, kept);
 				}
 				const owned = modOwned.get(mid);
 				let classesChanged = false;
+				let droppedClassSet = null;
 				if (owned) {
 					modOwned.delete(mid);
 					if (owned.mutations && owned.mutations.length > 0) {
@@ -13587,7 +13639,29 @@
 						if (rawMapHas.call(definedClasses, cn)) {
 							definedClasses.delete(cn);
 							classObjects.delete(cn);
+							classObjects.delete("[L" + cn + ";");
+							classObjects.delete("[[L" + cn + ";");
+							if (!droppedClassSet) droppedClassSet = new Set();
+							droppedClassSet.add(cn);
 							classesChanged = true;
+						}
+					}
+					if (droppedClassSet && proxyClasses.size > 0) {
+						for (const [pName, pCls] of proxyClasses.entries()) {
+							const pIfaces = pCls && pCls.interfaces;
+							if (!pIfaces) continue;
+							let usesDropped = false;
+							for (let pi = 0; pi < pIfaces.length; pi++) {
+								if (droppedClassSet.has(pIfaces[pi])) { usesDropped = true; break; }
+							}
+							if (usesDropped) {
+								proxyClasses.delete(pName);
+								classObjects.delete(pName);
+								for (const [pk, pv] of proxyClassByKey.entries()) {
+									if (pv === pCls) proxyClassByKey.delete(pk);
+								}
+								classesChanged = true;
+							}
 						}
 					}
 					for (const rp of owned.resources) {
@@ -13625,9 +13699,23 @@
 				if (this._loggedHookErrors) {
 					const prefix = mid + "|";
 					const errKeys = Object.keys(this._loggedHookErrors);
+					let keptErrs = 0;
 					for (let i = 0; i < errKeys.length; i++) {
 						if (errKeys[i].startsWith(prefix)) delete this._loggedHookErrors[errKeys[i]];
+						else keptErrs++;
 					}
+					this._loggedHookErrorCount = keptErrs;
+				}
+				// Clear transient operand stack pool slots & virtual resolution scratch so unloaded mod objects can GC
+				if (COMPILED_HELPERS.sd === 0) {
+					for (let spi = 0; spi < STACK_POOL_DEPTH; spi++) {
+						STACK_POOL[spi].fill(undefined);
+					}
+				}
+				_virtRes.invoker = null;
+				_virtRes.jsFn = null;
+				if (METHOD_DESC_CACHE.size > 16384) {
+					METHOD_DESC_CACHE.clear();
 				}
 				if (classesChanged) {
 					invalidateCaches();
@@ -13639,46 +13727,37 @@
 				if (mo && subModId) mo.subModIds.add(String(subModId));
 			},
 
+			_logHookOnce(modId, hookName, err) {
+				const desc = err && err.__cls
+					? err.__cls + (err.detailMessage ? ": " + err.detailMessage : "")
+					: (err && err.message ? String(err.message) : String(err));
+				if (!this._loggedHookErrors) {
+					this._loggedHookErrors = Object.create(null);
+					this._loggedHookErrorCount = 0;
+				}
+				const k = modId + "|" + hookName + "|" + desc;
+				if (this._loggedHookErrors[k]) return;
+				if (this._loggedHookErrorCount < 256) {
+					this._loggedHookErrors[k] = true;
+					this._loggedHookErrorCount++;
+				}
+				if (typeof console !== "undefined" && console.warn) {
+					console.warn("[EaglerJvmTranslator] Hook skipped in " + modId + " (" + hookName + "): " + desc);
+				}
+			},
+
 			dispatchHook(hookName, ctx) {
 				const list = hooks.get(hookName);
 				const context = ctx !== undefined ? ctx : {};
 				if (!list || list.length === 0) return context;
 				const savedSd = COMPILED_HELPERS.sd;
-				const logHookOnce = (modId, err) => {
-					const desc = err && err.__cls
-						? err.__cls + (err.detailMessage ? ": " + err.detailMessage : "")
-						: (err && err.message ? String(err.message) : String(err));
-					if (!this._loggedHookErrors) {
-						this._loggedHookErrors = Object.create(null);
-						this._loggedHookErrorCount = 0;
-					}
-					const k = modId + "|" + hookName + "|" + desc;
-					if (this._loggedHookErrors[k]) return;
-					if (this._loggedHookErrorCount < 256) {
-						this._loggedHookErrors[k] = true;
-						this._loggedHookErrorCount++;
-					}
-					if (typeof console !== "undefined" && console.warn) {
-						console.warn("[EaglerJvmTranslator] Hook skipped in " + modId + " (" + hookName + "): " + desc);
-					}
-				};
-				if (list.length === 1) {
-					const only = list[0];
+				for (let i = 0; i < list.length; i++) {
+					const entry = list[i];
 					try {
-						only.fn(context, this);
+						entry.fn(context, this);
 					} catch (err) {
 						COMPILED_HELPERS.sd = savedSd;
-						logHookOnce(only.modId, err);
-					}
-					return context;
-				}
-				const snap = list.slice();
-				for (let i = 0; i < snap.length; i++) {
-					try {
-						snap[i].fn(context, this);
-					} catch (err) {
-						COMPILED_HELPERS.sd = savedSd;
-						logHookOnce(snap[i].modId, err);
+						this._logHookOnce(entry.modId, hookName, err);
 					}
 				}
 				return context;
@@ -13884,6 +13963,10 @@
 		const modDesc = (modJson && modJson.description) ? String(modJson.description) : "";
 
 		// Cleanly remove any previous load of this mod before registering new classes/resources/hooks
+		const prevById = loadedModsById.get(modId);
+		if (prevById && prevById.filename && prevById.filename !== safeFilename) {
+			loadedModsByFilename.delete(prevById.filename);
+		}
 		rt.unregisterMod(modId);
 		if (safeFilename !== modId) rt.unregisterMod(safeFilename);
 
@@ -13963,7 +14046,10 @@
 		}
 
 		for (let ni = 0; ni < nestedJars.length && ni < 128; ni++) {
-			const { dir: parentDir, base, meta, depth } = nestedJars[ni];
+			const nj = nestedJars[ni];
+			nestedJars[ni] = null;
+			if (!nj) continue;
+			const { dir: parentDir, base, meta, depth } = nj;
 			try {
 				const innerBytes = extractZipEntry(parentDir, meta);
 				if (!innerBytes || innerBytes.length > MAX_JIJ_BYTES) continue;
