@@ -1887,7 +1887,7 @@ public final class WebMods {
 					mod.jvmSummary = jsJvmReportSummary(name);
 				}
 				mods.put(name, mod);
-				if (enabled && enabledBytesOut != null && info.canRunInBrowser()) {
+				if (enabled && enabledBytesOut != null && (info.canRunInBrowser() || mod.canRunViaTranslator())) {
 					enabledBytesOut.put(name, bytes);
 				}
 			}

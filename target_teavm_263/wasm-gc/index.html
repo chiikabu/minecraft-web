@@ -208,6 +208,24 @@
 				return window.__minecraftEarlyWebGpu;
 			};
 			if (location.protocol !== "file:") {
+				if (typeof WebAssembly === "object" && typeof WebAssembly.compileStreaming === "function"
+					&& !/[?&]deobf=1(?:[&]|$)/.test(location.search || "")) {
+					var earlyQueryProf = (/[?&]modprofile=([^&]*)/.exec(location.search || "") || [])[1];
+					var earlyProf = "";
+					if (earlyQueryProf !== undefined) {
+						try { earlyProf = decodeURIComponent(earlyQueryProf).trim().toLowerCase(); } catch (e) { earlyProf = String(earlyQueryProf).trim().toLowerCase(); }
+					} else {
+						try { earlyProf = String(window.localStorage.getItem("minecraft.modprofile.selected") || "").trim().toLowerCase(); } catch (e) {}
+					}
+					if (!earlyProf || earlyProf === "vanilla") {
+						window.__minecraftEarlyWasmPromise = WebAssembly.compileStreaming(
+							fetch("wasm-gc/classes263.wasm"), { builtins: ["js-string"] }
+						).then(function (m) {
+							if (!window.__minecraftWebSharedModule) { window.__minecraftWebSharedModule = m; }
+							return m;
+						}, function () { return null; });
+					}
+				}
 				window.__minecraftEarlyMetaPromise = fetch("shard_meta.json", { cache: "no-store" }).then(function (r) {
 					if (!r.ok) { throw new Error("asset list HTTP " + r.status); }
 					return r.json();
@@ -644,6 +662,10 @@
 						}
 						var origC = WebAssembly.compile;
 						WebAssembly.compile = function (bytes, opts) {
+							if (bytes instanceof WebAssembly.Module) {
+								if (!window.__minecraftWebSharedModule) { window.__minecraftWebSharedModule = bytes; }
+								return Promise.resolve(bytes);
+							}
 							return origC.call(WebAssembly, bytes, opts).then(function (m) {
 								if (!window.__minecraftWebSharedModule) { window.__minecraftWebSharedModule = m; }
 								return m;
@@ -750,7 +772,17 @@
 						}
 					}
 					function loadEngine(url, allowFallback) {
-						return TeaVM.wasmGC.load(url, loadOpts).then(function (teavmInstance) {
+						var startLoad;
+						if (url === VANILLA_WASM && !wantDeobf && window.__minecraftEarlyWasmPromise) {
+							var earlyWasmP = window.__minecraftEarlyWasmPromise;
+							window.__minecraftEarlyWasmPromise = null;
+							startLoad = earlyWasmP.then(function (mod) {
+								return TeaVM.wasmGC.load(mod || url, loadOpts);
+							});
+						} else {
+							startLoad = TeaVM.wasmGC.load(url, loadOpts);
+						}
+						return startLoad.then(function (teavmInstance) {
 							if (!teavmInstance || !teavmInstance.exports || typeof teavmInstance.exports.main !== "function") {
 								throw new Error("TeaVM WASM-GC module did not export main");
 							}

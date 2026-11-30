@@ -663,6 +663,7 @@ BOOT = r""""use strict";
 	async function createOgvpDecoder(wasmBytes, metaBytes, audioBytes) {
 		if (!wasmBytes || !metaBytes || !audioBytes || !wasmBytes.length || !metaBytes.length) { return null; }
 		var loaded = await WebAssembly.instantiate(wasmBytes, {});
+		wasmBytes = null;
 		var ex = loaded.instance.exports;
 		if (typeof ex._initialize === "function") { ex._initialize(); }
 		var dv = new DataView(metaBytes.buffer, metaBytes.byteOffset, metaBytes.byteLength);
@@ -686,12 +687,16 @@ BOOT = r""""use strict";
 			ex.free(pId); ex.free(pSu); ex.free(pPr);
 			if (rc !== 0) { throw new Error("OGVP setup init failed: " + rc); }
 		}
+		var entryMeta = metaBytes.slice(off);
+		metaBytes = null;
+		dv = new DataView(entryMeta.buffer, entryMeta.byteOffset, entryMeta.byteLength);
+		off = 0;
 		var HEX = "0123456789abcdef";
 		var entries = Object.create(null);
 		for (var ei = 0; ei < numEntries; ei++) {
 			var sha = "";
 			for (var hi = 0; hi < 20; hi++) {
-				var b = metaBytes[off + hi];
+				var b = entryMeta[off + hi];
 				sha += HEX[(b >>> 4) & 15] + HEX[b & 15];
 			}
 			off += 20;
@@ -702,6 +707,7 @@ BOOT = r""""use strict";
 			entries[sha] = [origLen, aOff, aLen, off, mLen];
 			off += mLen;
 		}
+		dv = null;
 		var pM = 0, capM = 0, pA = 0, capA = 0, pO = 0, capO = 0;
 		return {
 			count: numEntries,
@@ -714,7 +720,7 @@ BOOT = r""""use strict";
 				if (aLen > capA) { if (pA) { ex.free(pA); } capA = Math.max(65536, aLen); pA = ex.malloc(capA) >>> 0; }
 				if (needO > capO) { if (pO) { ex.free(pO); } capO = Math.max(131072, needO); pO = ex.malloc(capO) >>> 0; }
 				var mem = new Uint8Array(ex.memory.buffer);
-				mem.set(metaBytes.subarray(mOff, mOff + mLen), pM);
+				mem.set(entryMeta.subarray(mOff, mOff + mLen), pM);
 				mem.set(audioBytes.subarray(aOff, aOff + aLen), pA);
 				var outLen = ex.ogvp_decode_split(pM, mLen, pA, aLen, pO, capO);
 				if (outLen !== origLen) {
@@ -943,9 +949,12 @@ BOOT = r""""use strict";
 						});
 						var cachedRestP = Promise.resolve(offlineCache.get(restKey)).catch(function () { return null; });
 						var cachedPair = await Promise.all([cachedWasmP, cachedRestP]);
+						cachedWasmP = null;
+						cachedRestP = null;
 						if (cachedPair[0] && cachedPair[1] && cachedPair[1].length) {
 							rest = window.__minecraftArchiveUnpack(cachedPair[1]);
 							wasm = cachedPair[0];
+							cachedPair = null;
 							warmHit = true;
 							removeEl(wasmEl);
 							removeEl(restEl);
@@ -957,12 +966,16 @@ BOOT = r""""use strict";
 								if (!cachedPair[0]) { window.__minecraftRemoveCacheHint(offlineCache, wasmKey); }
 								if (!cachedPair[1] || !cachedPair[1].length) { window.__minecraftRemoveCacheHint(offlineCache, restKey); }
 							}
+							cachedPair = null;
 							if (compilePromise) {
 								compilePromise.catch(function () {});
 								compilePromise = null;
 							}
 						}
 					} catch (cacheErr) {
+						cachedWasmP = null;
+						cachedRestP = null;
+						cachedPair = null;
 						if (compilePromise) { compilePromise.catch(function () {}); }
 						warmHit = false;
 						wasm = null;
@@ -974,36 +987,47 @@ BOOT = r""""use strict";
 				if (!warmHit) {
 					stage("Unpacking", 10);
 					var loaderB64 = payload("p-loader");
+					var rawRestToCache = null;
 					var unpack = window.__minecraftParallelUnpack(wasmEl, restEl, loaderB64, function (kind, data, rawRestBytes) {
 						if (kind === "wasm") {
 							wasm = data;
 							compilePromise = WebAssembly.compile(wasm, { builtins: ["js-string"] });
 							stage("Compiling", 35);
-							if (offlineCache) {
-								try {
-									Promise.resolve(offlineCache.put(wasmKey, wasm)).then(function () {
-										if (window.__minecraftAddCacheHint) { window.__minecraftAddCacheHint(offlineCache, wasmKey); }
-									}).catch(function () {});
-								} catch (e) {}
-							}
-						} else if (kind === "rest") {
-							if (offlineCache && rawRestBytes) {
-								try {
-									Promise.resolve(offlineCache.put(restKey, rawRestBytes)).then(function () {
-										if (window.__minecraftAddCacheHint) { window.__minecraftAddCacheHint(offlineCache, restKey); }
-										if (window.__minecraftPruneStore) {
-											return window.__minecraftPruneStore(offlineCache, [wasmKey, restKey]);
-										}
-									}).catch(function () {});
-								} catch (e) {}
-							}
+						} else if (kind === "rest" && offlineCache && rawRestBytes) {
+							rawRestToCache = rawRestBytes;
 						}
 					});
+					loaderB64 = null;
 					var unpacked = await unpack;
+					unpack = null;
 					wasm = unpacked.wasm;
 					rest = unpacked.rest;
+					unpacked = null;
 					if (!compilePromise) {
 						compilePromise = WebAssembly.compile(wasm, { builtins: ["js-string"] });
+					}
+					if (offlineCache) {
+						var wasmToCache = wasm;
+						var restToCache = rawRestToCache;
+						rawRestToCache = null;
+						Promise.resolve().then(function () {
+							if (!wasmToCache) { return; }
+							var wRef = wasmToCache; wasmToCache = null;
+							return Promise.resolve(offlineCache.put(wasmKey, wRef)).then(function () {
+								if (window.__minecraftAddCacheHint) { window.__minecraftAddCacheHint(offlineCache, wasmKey); }
+							});
+						}).catch(function () {}).then(function () {
+							if (!restToCache) { return; }
+							var rRef = restToCache; restToCache = null;
+							return Promise.resolve(offlineCache.put(restKey, rRef)).then(function () {
+								if (window.__minecraftAddCacheHint) { window.__minecraftAddCacheHint(offlineCache, restKey); }
+								if (window.__minecraftPruneStore) {
+									return window.__minecraftPruneStore(offlineCache, [wasmKey, restKey]);
+								}
+							});
+						}).catch(function () {});
+					} else {
+						rawRestToCache = null;
 					}
 				}
 			} else {
@@ -1018,6 +1042,7 @@ BOOT = r""""use strict";
 				wasm = singleArchive.wasm.slice();
 				compilePromise = WebAssembly.compile(wasm, { builtins: ["js-string"] });
 				rest = singleArchive;
+				singleArchive = null;
 			}
 
 			var simdSrc = "";
@@ -1086,9 +1111,9 @@ BOOT = r""""use strict";
 			var meta = JSON.parse(td.decode(rest.meta));
 			window.__minecraftFiles = meta.files || {};
 			window.__minecraftAssetsIndex = td.decode(rest.index);
-			// Only slice assets.bin if non-asset slack in the backing buffer exceeds 8 MiB
+			// Only slice assets.bin if non-asset slack in the backing buffer exceeds 16 MiB
 			// (avoids a 50-65 MB peak RAM spike and memcpy on default 2-stream offline boots).
-			var assets = (rest.assets.buffer.byteLength - rest.assets.byteLength > 8 * 1024 * 1024)
+			var assets = (rest.assets.buffer.byteLength - rest.assets.byteLength > 16 * 1024 * 1024)
 				? rest.assets.slice() : rest.assets;
 			predecodePanorama(window.__minecraftAssetsIndex, assets);
 			var objects = rest.objects.slice();
@@ -1111,8 +1136,12 @@ BOOT = r""""use strict";
 			} else if (shaderWarm) {
 				var warmForFallback = shaderWarm;
 				window.__minecraftEarlyWebGpu.then(function (res) {
-					if (!res) { startShaderWarm(warmForFallback); }
-				}, function () { startShaderWarm(warmForFallback); });
+					var wf = warmForFallback; warmForFallback = null;
+					if (!res && wf) { startShaderWarm(wf); }
+				}, function () {
+					var wf = warmForFallback; warmForFallback = null;
+					if (wf) { startShaderWarm(wf); }
+				});
 			}
 			shaderWarm = null;
 			var ogvp = null;
@@ -1146,11 +1175,14 @@ BOOT = r""""use strict";
 			window.__minecraftAssetsBinRaw = assets;
 			window.__minecraftWorkerAssetsRaw = assets;
 			window.__minecraftWorkerAssetsIndex = window.__minecraftAssetsIndex;
+			assets = null;
 			installObjectShim(objects, meta.objects, function () { return ogvp; }, ensureOgvp);
+			objects = null;
 			shell.mark("assets");
 
 			stage("Compiling", 45);
 			var module = await compilePromise;
+			compilePromise = null;
 			shell.mark("engine");
 			window.__minecraftWebSharedModule = module;
 			window.__minecraftClientModule = module;
@@ -1161,6 +1193,8 @@ BOOT = r""""use strict";
 				+ "try{var s=G.__mcWebSimd||G.__twitSimd;var m=G.__teavmMemory||(inst&&inst.exports&&inst.exports['teavm.memory']);"
 				+ "if(s&&m){s.bind(m);}}catch(e){}return inst;});};}})();";
 			window.__minecraftWorkerServerRuntime = simdSrc ? (simdSrc + "\n" + runtime + simdBindHook) : runtime;
+			simdSrc = "";
+			runtime = "";
 			if (/[?&]splitwasm(?:[=&]|$)/.test(location.search || "")) {
 				window.__minecraftWorkerServerWasm = wasm;
 			}
@@ -1184,7 +1218,10 @@ BOOT = r""""use strict";
 			shell.engineStarting();
 			teavm.exports.main([]);
 			if (ensureOgvp) {
+				var ogvpScheduled = false;
 				var scheduleOgvp = function () {
+					if (ogvpScheduled) { return; }
+					ogvpScheduled = true;
 					if (typeof requestIdleCallback === "function") {
 						requestIdleCallback(function () { ensureOgvp(); }, { timeout: 2000 });
 					} else {
@@ -1192,9 +1229,10 @@ BOOT = r""""use strict";
 					}
 				};
 				if (shell && typeof shell.on === "function") {
-					shell.on("ready", scheduleOgvp);
+					shell.on("title", scheduleOgvp);
+					shell.on("reloaded", function () { setTimeout(scheduleOgvp, 2000); });
 				} else {
-					setTimeout(scheduleOgvp, 1500);
+					setTimeout(scheduleOgvp, 2500);
 				}
 			}
 			seedShaderPacks(shaderPacks, meta.shaderpacks);
