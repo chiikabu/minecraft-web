@@ -1803,8 +1803,28 @@ public final class ModJarInspector {
 			&& (bytes[2] == 0x03 || bytes[2] == 0x05 || bytes[2] == 0x07);
 	}
 
+	private static final int MAX_ZIP_ENTRIES = 16384;
+	private static final long MAX_UNCOMPRESSED_BYTES = 128L * 1024L * 1024L;
+	private static final int MAX_ENTRY_BYTES = 32 * 1024 * 1024;
+	private static byte[] cachedUnzipSource;
+	private static Map<String, byte[]> cachedUnzipEntries;
+
+	/** Release any cached unzipped entry map after batch inspection/extraction completes. */
+	public static void clearUnzipCache() {
+		cachedUnzipSource = null;
+		cachedUnzipEntries = null;
+	}
+
 	private static Map<String, byte[]> unzipSafe(final byte[] archive) {
+		if (archive == null) {
+			return null;
+		}
+		if (archive == cachedUnzipSource && cachedUnzipEntries != null) {
+			return cachedUnzipEntries;
+		}
 		Map<String, byte[]> entries = new LinkedHashMap<>();
+		int entryCount = 0;
+		long totalBytes = 0L;
 		try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(archive))) {
 			ZipEntry entry;
 			byte[] buffer = new byte[8192];
@@ -1812,13 +1832,22 @@ public final class ModJarInspector {
 				if (entry.isDirectory()) {
 					continue;
 				}
+				if (++entryCount > MAX_ZIP_ENTRIES) {
+					return null;
+				}
 				String name = normalizeZipPath(entry.getName());
 				if (name.isEmpty()) {
 					continue;
 				}
 				ByteArrayOutputStream out = new ByteArrayOutputStream();
+				int entryBytes = 0;
 				int n;
 				while ((n = in.read(buffer, 0, buffer.length)) > 0) {
+					entryBytes += n;
+					totalBytes += n;
+					if (entryBytes > MAX_ENTRY_BYTES || totalBytes > MAX_UNCOMPRESSED_BYTES) {
+						return null;
+					}
 					out.write(buffer, 0, n);
 				}
 				entries.put(name, out.toByteArray());
@@ -1826,6 +1855,8 @@ public final class ModJarInspector {
 		} catch (Throwable e) {
 			return null;
 		}
+		cachedUnzipSource = archive;
+		cachedUnzipEntries = entries;
 		return entries;
 	}
 
@@ -1844,12 +1875,16 @@ public final class ModJarInspector {
 		if (jarBytes == null || !isZipMagic(jarBytes) || depth > 2) {
 			return;
 		}
+		int entryCount = 0;
 		try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(jarBytes))) {
 			ZipEntry entry;
 			byte[] buffer = new byte[4096];
 			while ((entry = in.getNextEntry()) != null) {
 				if (entry.isDirectory()) {
 					continue;
+				}
+				if (++entryCount > MAX_ZIP_ENTRIES) {
+					break;
 				}
 				String p = normalizeZipPath(entry.getName());
 				if (p.isEmpty()) {
@@ -1866,11 +1901,20 @@ public final class ModJarInspector {
 					nestedCountRef[0]++;
 					if (nestedCountRef[0] <= MAX_NESTED_JARS) {
 						ByteArrayOutputStream nestedOut = new ByteArrayOutputStream();
+						int nestedBytes = 0;
 						int n;
+						boolean overflow = false;
 						while ((n = in.read(buffer, 0, buffer.length)) > 0) {
+							nestedBytes += n;
+							if (nestedBytes > MAX_ENTRY_BYTES) {
+								overflow = true;
+								break;
+							}
 							nestedOut.write(buffer, 0, n);
 						}
-						inspectNestedJar(nestedOut.toByteArray(), stats, nestedCountRef, depth + 1);
+						if (!overflow) {
+							inspectNestedJar(nestedOut.toByteArray(), stats, nestedCountRef, depth + 1);
+						}
 					}
 				}
 				if ((pLower.endsWith(".mixins.json") || (pLower.contains("mixins.") && pLower.endsWith(".json")))

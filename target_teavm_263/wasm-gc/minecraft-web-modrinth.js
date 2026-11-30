@@ -2216,10 +2216,13 @@
 		var timeoutMs = (opts && opts.timeoutMs) || REQUEST_TIMEOUT_MS;
 		var maxBytes = (opts && opts.maxBytes) || MAX_API_BYTES;
 		var onProgress = opts && opts.onProgress;
-		var ctrl = typeof AbortController === "function" ? new AbortController() : null;
-		var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeoutMs) : 0;
 
 		function attempt(retriesLeft) {
+			var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+			var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeoutMs) : 0;
+			function clearTimer() {
+				if (timer) { clearTimeout(timer); timer = 0; }
+			}
 			var fetchOpts = {
 				method: "GET",
 				mode: "cors",
@@ -2229,6 +2232,7 @@
 			if (ctrl) { fetchOpts.signal = ctrl.signal; }
 			return fetch(urlStr, fetchOpts).then(function (resp) {
 				if (resp.status >= 500 && retriesLeft > 0) {
+					clearTimer();
 					return attempt(retriesLeft - 1);
 				}
 				var hdrs = Object.create(null);
@@ -2243,7 +2247,7 @@
 					function pump() {
 						return reader.read().then(function (step) {
 							if (step.done) {
-								if (timer) { clearTimeout(timer); timer = 0; }
+								clearTimer();
 								return {
 									status: resp.status,
 									headers: hdrs,
@@ -2255,6 +2259,7 @@
 							var val = step.value;
 							loaded += val.length;
 							if (loaded > maxBytes) {
+								clearTimer();
 								try { reader.cancel(); } catch (e) {}
 								throw new Error("Modrinth direct response too large");
 							}
@@ -2266,7 +2271,7 @@
 					return pump();
 				}
 				return resp.arrayBuffer().then(function (ab) {
-					if (timer) { clearTimeout(timer); timer = 0; }
+					clearTimer();
 					var u8 = new Uint8Array(ab);
 					if (u8.length > maxBytes) { throw new Error("Modrinth direct response too large"); }
 					if (onProgress) { try { onProgress(u8.length, total || u8.length); } catch (e) {} }
@@ -2279,10 +2284,10 @@
 					};
 				});
 			}, function (err) {
+				clearTimer();
 				if (retriesLeft > 0 && !(ctrl && ctrl.signal && ctrl.signal.aborted)) {
 					return attempt(retriesLeft - 1);
 				}
-				if (timer) { clearTimeout(timer); timer = 0; }
 				throw err;
 			});
 		}

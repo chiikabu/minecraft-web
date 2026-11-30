@@ -754,13 +754,21 @@ BOOT = r""""use strict";
 			objectUrls[sha] = blobUrl;
 			return blobUrl;
 		};
-		var P = XMLHttpRequest.prototype, open = P.open, send = P.send;
+		var P = XMLHttpRequest.prototype, open = P.open, send = P.send, overrideMime = P.overrideMimeType;
 		P.open = function (method, url, async) {
 			this.__eagText = textFor(url);
 			this.__eagHit = this.__eagText === null ? sliceFor(url) : null;
 			this.__eagAsync = async !== false;
+			this.__eagBinaryText = false;
 			if (this.__eagText !== null || this.__eagHit) { return; }
 			return open.apply(this, arguments);
+		};
+		P.overrideMimeType = function (mime) {
+			if (this.__eagText !== null || this.__eagHit) {
+				this.__eagBinaryText = typeof mime === "string" && mime.indexOf("x-user-defined") >= 0;
+				return;
+			}
+			return overrideMime.apply(this, arguments);
 		};
 		P.send = function () {
 			var self = this, hit = this.__eagHit, text = this.__eagText;
@@ -768,7 +776,16 @@ BOOT = r""""use strict";
 			var define = function (key, value) { Object.defineProperty(self, key, { value: value, configurable: true }); };
 			var isArrayBuffer = this.responseType === "arraybuffer" && hit;
 			var body = "";
-			if (text !== null) { body = text; }
+			if (text !== null) {
+				if (this.__eagBinaryText && /[^\x00-\x7f]/.test(text) && typeof TextEncoder === "function") {
+					var enc = new TextEncoder().encode(text);
+					var out = new Array(enc.length);
+					for (var ei = 0; ei < enc.length; ei++) { out[ei] = String.fromCharCode(enc[ei] & 255); }
+					body = out.join("");
+				} else {
+					body = text;
+				}
+			}
 			else if (!isArrayBuffer) {
 				var chars = new Array(hit.length);
 				for (var i = 0; i < hit.length; i++) { chars[i] = String.fromCharCode(hit[i] & 255); }
@@ -1262,11 +1279,25 @@ def build_archive(sounds_mode, xz_preset, xz_extreme, zig, shaderpacks_dir=None,
         sounds_mode, use_ogvp=use_ogvp, zig=zig)
     version = json.loads(text(os.path.join(SRC, "version.json")))["id"]
     pipelines_path = os.path.join(SRC, "pipelines.json")
+    def _subtitle_only_sounds_json(raw_text):
+        try:
+            events = json.loads(raw_text)
+        except Exception:
+            return "{}"
+        if not isinstance(events, dict):
+            return "{}"
+        slim = {}
+        for event_id, entry in events.items():
+            if isinstance(entry, dict) and entry.get("subtitle"):
+                slim[event_id] = {"sounds": [], "subtitle": entry["subtitle"]}
+        return json.dumps(slim, sort_keys=True, separators=(",", ":"))
+
+    raw_sounds_json = text(os.path.join(SRC, "sounds.json"))
     files = {
         "sounds_index.json": json.dumps(sounds, separators=(",", ":")),
         "lang_index.json": json.dumps(languages, separators=(",", ":")),
         "version.json": text(os.path.join(SRC, "version.json")),
-        "sounds.json": "{}" if sounds_mode == "none" else text(os.path.join(SRC, "sounds.json")),
+        "sounds.json": _subtitle_only_sounds_json(raw_sounds_json) if sounds_mode == "none" else raw_sounds_json,
         "pipelines.json": text(pipelines_path) if os.path.isfile(pipelines_path) else "[]",
     }
     meta = {"version": version, "files": files, "objects": sha_map, "sounds": sounds_mode,

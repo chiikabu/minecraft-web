@@ -42,6 +42,7 @@ public final class WebAudio {
 	private static int decodeCount;
 	private static int playCount;
 	private static int failCount;
+	private static int loadGeneration;
 
 	private WebAudio() {
 	}
@@ -53,14 +54,18 @@ public final class WebAudio {
 			if (parsed != null) {
 				JSArrayReader<JSString> keys = parsed.getPaths();
 				JSArrayReader<JSString> values = parsed.getHashes();
-				String[] paths = new String[keys.getLength() + 1];
+				int count = keys.getLength();
+				String[] paths = new String[count + 1];
 				paths[0] = MANIFEST;
-				for (int i = 0; i < keys.getLength(); i++) {
+				for (int i = 0; i < count; i++) {
 					String key = keys.get(i).stringValue();
 					map.put(key, values.get(i).stringValue());
 					paths[i + 1] = "assets/" + key;
 				}
 				assetPaths = paths;
+			} else {
+				// Keep sounds.json indexed even if sounds_index.json is missing so subtitles still resolve.
+				assetPaths = new String[] { MANIFEST };
 			}
 			hashes = map;
 			System.out.println("[26.3-web] sounds_index.json: " + map.size() + " sounds");
@@ -76,6 +81,11 @@ public final class WebAudio {
 	public static String[] assetPaths() {
 		hashes();
 		return assetPaths;
+	}
+
+	public static boolean isAvailable() {
+		ensureArmed();
+		return audioAvailable;
 	}
 
 	public static @Nullable String url(String soundKey) {
@@ -159,7 +169,11 @@ public final class WebAudio {
 	}
 
 	private static void startFetchAndDecode(AudioContext context, String soundKey, String path) {
+		final int gen = loadGeneration;
 		fetchAndDecode(context, path, buffer -> {
+			if (gen != loadGeneration) {
+				return;
+			}
 			if (buffer != null) {
 				decoded.put(soundKey, buffer);
 				decodeCount++;
@@ -208,8 +222,18 @@ public final class WebAudio {
 	}
 
 	public static void forget() {
+		loadGeneration++;
 		decoded.clear();
 		flushDeferredLoadsAsNull();
+		if (!pending.isEmpty()) {
+			List<List<Consumer<@Nullable AudioBuffer>>> waiting = new ArrayList<>(pending.values());
+			pending.clear();
+			for (List<Consumer<@Nullable AudioBuffer>> callbacks : waiting) {
+				for (Consumer<@Nullable AudioBuffer> callback : callbacks) {
+					callback.accept(null);
+				}
+			}
+		}
 	}
 
 	public static void countPlay() {

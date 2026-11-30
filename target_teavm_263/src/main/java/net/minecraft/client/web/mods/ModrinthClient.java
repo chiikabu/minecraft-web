@@ -71,50 +71,19 @@ public final class ModrinthClient {
 	private static boolean installedMapLoaded;
 
 	private static int searchGeneration;
+	private static int installRevision;
 
 	private ModrinthClient() {
 	}
 
-	public static final class RelayInfo {
-		public final boolean ready;
-		public final int relayCount;
-		public final String relayLabel;
-		public final String transport;
-		public final String routeMode;
+	/** Monotonic revision bumped whenever an install or uninstall mutates tracked Modrinth state. */
+	public static int installRevision() {
+		return installRevision;
+	}
 
-		RelayInfo(final boolean ready, final int relayCount, final String relayLabel, final String transport, final String routeMode) {
-			this.ready = ready;
-			this.relayCount = relayCount;
-			this.relayLabel = relayLabel;
-			this.transport = transport;
-			this.routeMode = routeMode;
-		}
-
-		public boolean isDirect() {
-			return "direct".equals(this.transport) || "direct".equals(this.routeMode);
-		}
-
-		public boolean needsRelaySetup() {
-			return "relay".equals(this.routeMode) && this.relayCount <= 0;
-		}
-
-		public String badgeText() {
-			if ("direct".equals(this.routeMode) || "direct".equals(this.transport) || this.relayCount <= 0) {
-				return "Direct";
-			}
-			String name = this.relayLabel.isEmpty() ? "Relay" : this.relayLabel;
-			if ("webrtc".equals(this.transport)) {
-				return name + " (Method 1)";
-			}
-			if ("websocket".equals(this.transport)) {
-				return name + " (Method 2)";
-			}
-			return name;
-		}
-
-		public String routeButtonLabel() {
-			return "Direct";
-		}
+	/** Notify UI caches that installed mods or packs changed outside ModrinthClient. */
+	public static void bumpInstallRevision() {
+		installRevision++;
 	}
 
 	public static final class ProjectHit {
@@ -420,30 +389,6 @@ public final class ModrinthClient {
 		return jsAvailable();
 	}
 
-	public static RelayInfo relayInfo() {
-		if (!jsAvailable()) {
-			return new RelayInfo(false, 0, "", "", "auto");
-		}
-		try {
-			String raw = jsRelayStatusJson();
-			JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
-			String route = strOf(obj, "routeMode");
-			return new RelayInfo(
-				boolOf(obj, "ready"),
-				intOf(obj, "relayCount"),
-				strOf(obj, "relayLabel"),
-				strOf(obj, "transport"),
-				route.isEmpty() ? "auto" : route);
-		} catch (Throwable e) {
-			return new RelayInfo(false, 0, "", "", "auto");
-		}
-	}
-
-	public static String cycleRouteMode() {
-		THUMB_FAILED.clear();
-		return jsAvailable() ? jsCycleRouteMode() : "auto";
-	}
-
 	public static void clearFailedThumbnails() {
 		THUMB_FAILED.clear();
 	}
@@ -487,6 +432,46 @@ public final class ModrinthClient {
 
 	private static String normalizeToken(final String s) {
 		return s == null ? "" : s.toLowerCase(Locale.ROOT).replace("-", "").replace("_", "");
+	}
+
+	private static String stripExtension(final String filename) {
+		if (filename == null || filename.isEmpty()) {
+			return "";
+		}
+		String low = filename.toLowerCase(Locale.ROOT);
+		if (low.endsWith(".mcmod.zip")) {
+			return low.substring(0, low.length() - ".mcmod.zip".length());
+		}
+		int dot = low.lastIndexOf('.');
+		return dot > 0 ? low.substring(0, dot) : low;
+	}
+
+	private static boolean fileStemMatchesSlug(final String filename, final String slugFlat) {
+		if (filename == null || filename.isEmpty() || slugFlat.isEmpty()) {
+			return false;
+		}
+		String stem = stripExtension(filename);
+		String stemFlat = normalizeToken(stem);
+		if (stemFlat.equals(slugFlat)) {
+			return true;
+		}
+		// Match "<slug>-<version>" / "<slug>_<version>" / "<slug>+<version>" without false positives like "api" in "fabric-api"
+		int n = stem.length();
+		StringBuilder prefix = new StringBuilder(n);
+		for (int i = 0; i < n; i++) {
+			char c = stem.charAt(i);
+			if (c == '-' || c == '_') {
+				if (prefix.length() == slugFlat.length() && prefix.toString().equals(slugFlat)) {
+					return true;
+				}
+				continue;
+			}
+			if (c == '+' || c == ' ') {
+				break;
+			}
+			prefix.append(c);
+		}
+		return prefix.length() == slugFlat.length() && prefix.toString().equals(slugFlat);
 	}
 
 	private static String stripShaderSuffix(final String slugFlat) {
@@ -581,7 +566,7 @@ public final class ModrinthClient {
 				String s = slugIt.next();
 				String sf = normalizeToken(s);
 				if ((!idFlat.isEmpty() && sf.equals(idFlat))
-						|| (!fileFlat.isEmpty() && sf.length() >= 3 && fileFlat.contains(sf))) {
+						|| (!fileFlat.isEmpty() && sf.length() >= 3 && fileStemMatchesSlug(filename, sf))) {
 					slugIt.remove();
 				}
 			}
@@ -589,6 +574,7 @@ public final class ModrinthClient {
 		if (mapChanged) {
 			saveInstalledMap();
 		}
+		installRevision++;
 	}
 
 	public static void fetchProjectNames(final List<String> ids, final Consumer<List<String>> onDone) {
@@ -704,9 +690,8 @@ public final class ModrinthClient {
 		}
 		for (WebMods.InstalledMod mod : WebMods.listMods()) {
 			String idLow = mod.info.id.toLowerCase(Locale.ROOT);
-			String fileLow = mod.file.toLowerCase(Locale.ROOT);
-			if (idLow.equals(slugLow) || idLow.replace("_", "").equals(slugFlat)
-					|| (!slugFlat.isEmpty() && normalizeToken(fileLow).contains(slugFlat))) {
+			if (idLow.equals(slugLow) || normalizeToken(idLow).equals(slugFlat)
+					|| fileStemMatchesSlug(mod.file, slugFlat)) {
 				return true;
 			}
 		}
@@ -1101,6 +1086,7 @@ public final class ModrinthClient {
 					if (mapDirty) {
 						saveInstalledMap();
 					}
+					installRevision++;
 				} finally {
 					jsClearBatch(batchId);
 					WebMods.endBatch();
@@ -1194,6 +1180,7 @@ public final class ModrinthClient {
 						SESSION_FILE_TO_SLUG.put(item.filename.toLowerCase(Locale.ROOT), slugLow);
 					}
 				}
+				installRevision++;
 				if (item.isDependency) {
 					installedDepNames.add(item.title);
 				}
@@ -1447,12 +1434,6 @@ public final class ModrinthClient {
 
 	@JSBody(script = "return !!(window.MinecraftWebModrinth && typeof window.MinecraftWebModrinth.search === 'function');")
 	private static native boolean jsAvailable();
-
-	@JSBody(script = "try { return JSON.stringify(window.MinecraftWebModrinth.getRelayStatus()); } catch (e) { return '{}'; }")
-	private static native String jsRelayStatusJson();
-
-	@JSBody(script = "try { return String(window.MinecraftWebModrinth.cycleRouteMode()); } catch (e) { return 'auto'; }")
-	private static native String jsCycleRouteMode();
 
 	@JSBody(params = {"idsJson", "cb"}, script = ""
 		+ "var m = window.MinecraftWebModrinth;"

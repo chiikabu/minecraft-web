@@ -58,6 +58,7 @@ relays.local.txt
 /port263/java/net/minecraft/client/gui/GuiGraphicsExtractor.java
 /port263/java/net/minecraft/client/gui/Hud.java
 /port263/java/net/minecraft/client/gui/components/DebugScreenOverlay.java
+/port263/java/net/minecraft/client/gui/components/SubtitleOverlay.java
 /port263/java/net/minecraft/client/gui/components/debug/DebugEntrySystemSpecs.java
 /port263/java/net/minecraft/client/gui/components/debug/DebugEntryVersion.java
 /port263/java/net/minecraft/client/gui/components/debug/DebugScreenEntryList.java
@@ -124,6 +125,7 @@ relays.local.txt
 /port263/java/net/minecraft/client/resources/model/geometry/BakedQuad.java
 /port263/java/net/minecraft/client/server/IntegratedServer.java
 /port263/java/net/minecraft/client/server/LanServerDetection.java
+/port263/java/net/minecraft/client/sounds/SoundEngine.java
 /port263/java/net/minecraft/client/sounds/SoundManager.java
 /port263/java/net/minecraft/client/telemetry/events/WorldUnloadEvent.java
 /port263/java/net/minecraft/locale/Language.java
@@ -289,3 +291,5 @@ relays.local.txt
 /target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/synth/SmearedPerlinNoise.java
 /target_teavm_263/src/main/java/net/minecraft/world/level/lighting/DataLayerStorageMap.java
 /target_teavm_263/src/main/java/net/minecraft/client/color/block/BlockTintCache.java
+/port263/java/net/minecraft/client/KeyboardHandler.java
+/port263/java/net/minecraft/client/multiplayer/MultiPlayerGameMode.java
