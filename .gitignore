@@ -319,3 +319,8 @@ relays.local.txt
 /target_teavm_263/src/main/java/net/minecraft/client/renderer/chunk/RenderRegionCache.java
 /target_teavm_263/src/main/java/net/minecraft/world/level/biome/MultiNoiseBiomeSource.java
 /target_teavm_263/src/main/java/net/minecraft/util/CubicSpline.java
+/port263/java/net/minecraft/world/level/levelgen/densityfunction/SamplerContext.java
+/port263/java/net/minecraft/world/level/levelgen/densityfunction/op/BinaryFunction.java
+/port263/java/net/minecraft/network/protocol/game/ClientboundLightUpdatePacketData.java
+/port263/java/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
+/port263/java/net/minecraft/world/entity/ai/Brain.java

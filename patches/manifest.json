@@ -75,7 +75,7 @@
       "sha256": "2037be378980d3ba9333e97955f3b2cde392aa124d04ca73ce2eee6657199297"
     }
   ],
-  "jar_sources": 196,
+  "jar_sources": 201,
   "compiler": {
     "repository": "https://github.com/Eaglercraft-TeaVM-Fork/eagler-teavm.git",
     "commit": "c0bac887ae63dba929ca546f07394eca3bd09b80",
@@ -1868,6 +1868,17 @@
         }
       ]
     },
+    "net/minecraft/network/protocol/game/ClientboundLightUpdatePacketData": {
+      "raw": "594f341cdeb54c0e7011db95d7a3384de42db2640b87b413087e4c0df4ff0d8b",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "port263/java/net/minecraft/network/protocol/game/ClientboundLightUpdatePacketData.java",
+          "edits": "port263/net/minecraft/network/protocol/game/ClientboundLightUpdatePacketData.json",
+          "sha256": "962198b8d49478ee4f1ce7f8be20587e85299128883257672b5741df1347d44f"
+        }
+      ]
+    },
     "net/minecraft/network/protocol/login/ServerboundKeyPacket": {
       "raw": "6bcaa59dac586253ae090659bf70b81e3a863138277ef1cce0181a525315b784",
       "outputs": [
@@ -2242,7 +2253,7 @@
         {
           "path": "port263/java/net/minecraft/util/SimpleBitStorage.java",
           "edits": "port263/net/minecraft/util/SimpleBitStorage.json",
-          "sha256": "1013fadaa881f1df2713f7ba3342aa22fbe9cf2b26c4f21b8ad55a0a2506e953"
+          "sha256": "a04e2595f4df1247d6564597874c0e0c09d4c640046b16bbac89d050528e3fa8"
         }
       ]
     },
@@ -2388,6 +2399,17 @@
           "path": "port263/java/net/minecraft/world/entity/Entity.java",
           "edits": "port263/net/minecraft/world/entity/Entity.json",
           "sha256": "c2abaabc6b8b4d6dc982a3c6413ddab897e18a6d9c38be84668938a74b0e0cc6"
+        }
+      ]
+    },
+    "net/minecraft/world/entity/ai/Brain": {
+      "raw": "5506a365270d001e15c3a929f7953abd3c86ff8695e15d7318b69b81a391f169",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "port263/java/net/minecraft/world/entity/ai/Brain.java",
+          "edits": "port263/net/minecraft/world/entity/ai/Brain.json",
+          "sha256": "31368b44b253e800dcc659d10aecea9b33fafa776024428a7998b46f5e44ea52"
         }
       ]
     },
@@ -2629,7 +2651,7 @@
         {
           "path": "port263/java/net/minecraft/world/level/chunk/DataLayer.java",
           "edits": "port263/net/minecraft/world/level/chunk/DataLayer.json",
-          "sha256": "0f705950660e8d2771f2062e67b204249f7754372b716b0c0ebd4be5669b4c82"
+          "sha256": "7b8cd7f87e70dbcf773a52bcd704fb93ce007be379b51a4acf32be4331a61717"
         }
       ]
     },
@@ -2649,7 +2671,7 @@
         {
           "path": "port263/java/net/minecraft/world/level/chunk/PalettedContainer.java",
           "edits": "port263/net/minecraft/world/level/chunk/PalettedContainer.json",
-          "sha256": "9cc29f4e2e02b96d36fa1c703fbfe73dc2bdf243ee7d00c531b45c294d7dce23"
+          "sha256": "bd4e8eb9bf0f3e19ebbee76fda3a5a7616f2f04df3be43b2e6c6728dee7f0f34"
         }
       ]
     },
@@ -2680,6 +2702,17 @@
           "path": "target_teavm_263/src/main/java/net/minecraft/world/level/chunk/storage/RegionFileVersion.java",
           "edits": "twins/net/minecraft/world/level/chunk/storage/RegionFileVersion.json",
           "sha256": "5bfe5732ab5ffff735142340ca9522acd0f1cf8871d11bc3d1a311d0d0897dd1"
+        }
+      ]
+    },
+    "net/minecraft/world/level/chunk/storage/SerializableChunkData": {
+      "raw": "26a05a8ff730d1222e9ee3cb02ca1b5b300a892d671341d2316ce325b8e4f580",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "port263/java/net/minecraft/world/level/chunk/storage/SerializableChunkData.java",
+          "edits": "port263/net/minecraft/world/level/chunk/storage/SerializableChunkData.json",
+          "sha256": "5160370a623088fed5bec98bbeca615502564117357542d2a28998da9d438152"
         }
       ]
     },
@@ -2735,6 +2768,17 @@
         }
       ]
     },
+    "net/minecraft/world/level/levelgen/densityfunction/SamplerContext": {
+      "raw": "c066acc74f0157af577f914da8d39123e805165ba83699e207b6c7e34650018c",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "port263/java/net/minecraft/world/level/levelgen/densityfunction/SamplerContext.java",
+          "edits": "port263/net/minecraft/world/level/levelgen/densityfunction/SamplerContext.json",
+          "sha256": "305ea48edfaeaebce46e527da3a45c54333ba11f9a512d93e902f7918d602e56"
+        }
+      ]
+    },
     "net/minecraft/world/level/levelgen/densityfunction/generator/NoiseFunction": {
       "raw": "a026a4c209c9c579308d71bc6e959e1c37ecfe2352318039615f6059d08e733e",
       "isolated": true,
@@ -2746,6 +2790,17 @@
         }
       ]
     },
+    "net/minecraft/world/level/levelgen/densityfunction/op/BinaryFunction": {
+      "raw": "a295d9c520fd1218f30a6151f36162256fe4b5472f21762d613100ddd42a5b99",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "port263/java/net/minecraft/world/level/levelgen/densityfunction/op/BinaryFunction.java",
+          "edits": "port263/net/minecraft/world/level/levelgen/densityfunction/op/BinaryFunction.json",
+          "sha256": "20025ebf6095d85c9e40147d10cf837024aafe0d3eb8650f69379d26fb1da2ba"
+        }
+      ]
+    },
     "net/minecraft/world/level/levelgen/densityfunction/op/IntervalSelectFunction": {
       "raw": "bc4a12505aa6bb1b588863909250731dde5d0470947c5c23cd5307cad53963e2",
       "isolated": true,
@@ -2753,7 +2808,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/densityfunction/op/IntervalSelectFunction.java",
           "edits": "twins/net/minecraft/world/level/levelgen/densityfunction/op/IntervalSelectFunction.json",
-          "sha256": "680b58f102286dfd78497a12901278a34db5325ece32a34bed9d8a3b37db4308"
+          "sha256": "248117af9014c7895cb5233f944fd425c646e28f6010ae3cec54052a00afcdd5"
         }
       ]
     },
@@ -2764,7 +2819,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/densityfunction/op/LerpFunction.java",
           "edits": "twins/net/minecraft/world/level/levelgen/densityfunction/op/LerpFunction.json",
-          "sha256": "4f3325ceef44c2d47f74342f0ecafe5d1d9da71a6fb5d3ac0fe350548cb052b8"
+          "sha256": "c1d340eb0319c414d724fd7865f3f38042854243c5524aa205fac0b26bb3d7d6"
         }
       ]
     },
@@ -2775,7 +2830,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/densityfunction/op/RangeChoiceFunction.java",
           "edits": "twins/net/minecraft/world/level/levelgen/densityfunction/op/RangeChoiceFunction.json",
-          "sha256": "431817f157c6cb98eef57afc56006abc991aecb88d5f4b2091148978a4234144"
+          "sha256": "007e61eb473e2fb61d6ef560c5a9b539d83003008fbc2a1b3524124e6e472223"
         }
       ]
     },

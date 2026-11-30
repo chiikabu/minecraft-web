@@ -203,6 +203,9 @@ final class WebGenCodec {
 		}
 		for (LevelChunkSection s : sections) {
 			s.read(buf);
+			if (!s.hasOnlyAir() || s.hasFluid()) {
+				s.recalcBlockCounts();
+			}
 		}
 		readHeightmap(buf, chunk, Heightmap.Types.WORLD_SURFACE_WG);
 		readHeightmap(buf, chunk, Heightmap.Types.OCEAN_FLOOR_WG);
