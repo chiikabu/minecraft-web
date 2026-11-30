@@ -1784,7 +1784,7 @@
         {
           "path": "port263/java/net/minecraft/client/sounds/SoundManager.java",
           "edits": "port263/net/minecraft/client/sounds/SoundManager.json",
-          "sha256": "211d4b85725d7896c2b8c856bbfdc0a2e919e2aa6006541a5fc5540ca3bdc458"
+          "sha256": "1be8e535aa4a6ae738ffd218eff64a409d3449e3aeeb94ccb8d3b0c0f7fb7bf2"
         }
       ]
     },

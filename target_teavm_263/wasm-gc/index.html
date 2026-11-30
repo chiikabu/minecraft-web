@@ -230,23 +230,30 @@
 					if (!r.ok) { throw new Error("asset list HTTP " + r.status); }
 					return r.json();
 				});
+				if (earlyGpuWanted) {
+					setTimeout(function () {
+						if (window.__minecraftWebGpuState !== "no wgsl") {
+							window.__minecraftStartEarlyWebGpu(window.__minecraftStartShaderWarm);
+						}
+					}, 0);
+				}
 				window.__minecraftEarlyMetaPromise.then(function (m) {
 					if (m && m.hasWgsl === false) {
+						if (window.__minecraftWebGpuDevice) {
+							try { window.__minecraftWebGpuDevice.destroy(); } catch (e) {}
+							window.__minecraftWebGpuDevice = null;
+						}
 						window.__minecraftWebGpuState = "no wgsl";
 						window.__minecraftEarlyWebGpu = null;
 						window.__minecraftStartShaderWarm();
-					} else if (earlyGpuWanted && window.__minecraftWebGpuState !== "no wgsl") {
-						window.__minecraftStartEarlyWebGpu(window.__minecraftStartShaderWarm);
 					}
 				}, function () {});
-				window.__minecraftEarlyIndexesPromise = Promise.all([
-					fetch("sounds_index.json").then(function (r) { return r.ok ? r.text() : null; }).then(function (t) {
-						if (typeof t === "string") { window.__minecraftSoundsIndexText = t; }
-					}).catch(function () {}),
-					fetch("lang_index.json").then(function (r) { return r.ok ? r.text() : null; }).then(function (t) {
-						if (typeof t === "string") { window.__minecraftLangIndexText = t; }
-					}).catch(function () {})
-				]);
+				fetch("sounds_index.json").then(function (r) { return r.ok ? r.text() : null; }).then(function (t) {
+					if (typeof t === "string") { window.__minecraftSoundsIndexText = t; }
+				}).catch(function () {});
+				window.__minecraftEarlyIndexesPromise = fetch("lang_index.json").then(function (r) { return r.ok ? r.text() : null; }).then(function (t) {
+					if (typeof t === "string") { window.__minecraftLangIndexText = t; }
+				}).catch(function () {});
 			}
 		})();
 	</script>
@@ -417,16 +424,27 @@
 				if (typeof createImageBitmap !== "function" || !indexText || !assetsBin || !assetsBin.byteLength) { return; }
 				if (/[?&]nopanoramabitmap(?:[=&]|$)/.test(location.search)) { return; }
 				var suffixOrder = [1, 3, 5, 4, 0, 2];
-				var prefix = '"assets/minecraft/textures/gui/title/background/panorama_';
+				var prefix = "assets/minecraft/textures/gui/title/background/panorama_";
+				var idxObj = typeof indexText === "string" ? JSON.parse(indexText) : indexText;
+				if (!idxObj || typeof idxObj !== "object") { return; }
+				var spans = {};
+				var wanted = {};
+				var remaining = 6;
+				for (var wi = 0; wi < 6; wi++) { wanted[prefix + suffixOrder[wi] + ".png"] = true; }
+				var keys = Object.keys(idxObj);
+				var cur = 0;
+				for (var ki = 0; ki < keys.length && remaining > 0; ki++) {
+					var k = keys[ki], e = idxObj[k], o0, l0;
+					if (Array.isArray(e)) { o0 = e[0] | 0; l0 = e[1] | 0; }
+					else { o0 = cur; l0 = e | 0; cur += l0; }
+					if (wanted[k]) { spans[k] = [o0, l0]; remaining--; }
+				}
+				if (remaining > 0) { return; }
 				var promises = new Array(6);
 				var opts = { imageOrientation: "flipY", premultiplyAlpha: "none", colorSpaceConversion: "none" };
 				for (var i = 0; i < 6; i++) {
-					var key = prefix + suffixOrder[i] + '.png"';
-					var at = indexText.indexOf(key);
-					if (at < 0) { return; }
-					var m = /^\s*:\s*\[\s*(\d+)\s*,\s*(\d+)\s*\]/.exec(indexText.slice(at + key.length, at + key.length + 48));
-					if (!m) { return; }
-					var off = parseInt(m[1], 10), len = parseInt(m[2], 10);
+					var sp = spans[prefix + suffixOrder[i] + ".png"];
+					var off = sp[0], len = sp[1];
 					if (!(off >= 0 && len > 0 && off + len <= assetsBin.byteLength)) { return; }
 					var slice = assetsBin.subarray(off, off + len);
 					promises[i] = createImageBitmap(new Blob([slice], { type: "image/png" }), opts);
@@ -624,6 +642,9 @@
 						return r.json();
 					});
 					var store = window.__minecraftInstallWebStore();
+					if (window.__minecraftSetCacheWritesDeferred) {
+						window.__minecraftSetCacheWritesDeferred(true);
+					}
 					var td = new TextDecoder();
 					var decodedAssetsIndexText = null;
 					// Start asset shard fetches immediately when shard_meta resolves without blocking on wasm-profiles.json.
@@ -680,7 +701,7 @@
 						if (!trimmed || trimmed.toLowerCase() === "vanilla") { return ""; }
 						return trimmed.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 48);
 					}
-					var queryModProfile = (/[?&]modprofile=([^&]*)/.exec(location.search) || [])[1];
+					var queryModProfile = (/[?&]modprofile=([^&]*)/.exec(location.search || "") || [])[1];
 					var decodedQueryProfile = "";
 					if (queryModProfile !== undefined) {
 						try { decodedQueryProfile = decodeURIComponent(queryModProfile); } catch (e) { decodedQueryProfile = queryModProfile; }
@@ -857,7 +878,47 @@
 					if (!shardPack.emptyObjects) {
 						keepShards.push(meta.objectsSha256, meta.objectsMapSha256);
 					}
-					window.__minecraftPruneStore(store, keepShards);
+					if (meta.structuresIndexSha256 && meta.structuresSha256) {
+						keepShards.push(meta.structuresIndexSha256, meta.structuresSha256);
+						var structuresPromise = null;
+						window.__minecraftStructuresReady = null;
+						window.__minecraftEnsureStructures = function () {
+							if (window.__minecraftStructuresReady) {
+								return Promise.resolve(window.__minecraftStructuresReady);
+							}
+							if (!structuresPromise) {
+								structuresPromise = Promise.all([
+									get(store, meta.structuresIndexSha256, "structures_index.json.gz", true),
+									get(store, meta.structuresSha256, "structures.bin.gz", true)
+								]).then(function (sp) {
+									var res = { index: td.decode(sp[0]), bin: sp[1] };
+									window.__minecraftStructuresReady = res;
+									return res;
+								}, function (err) {
+									structuresPromise = null;
+									console.warn("[26.3-web] lazy structures shard fetch failed", err);
+									return null;
+								});
+							}
+							return structuresPromise;
+						};
+					}
+					var idbMaintenanceDone = false;
+					function runPostBootIdbMaintenance() {
+						if (idbMaintenanceDone) { return; }
+						idbMaintenanceDone = true;
+						if (window.__minecraftFlushCacheWrites) {
+							window.__minecraftFlushCacheWrites();
+						}
+						window.__minecraftPruneStore(store, keepShards);
+						if (typeof window.__minecraftEnsureStructures === "function") {
+							window.__minecraftEnsureStructures();
+						}
+					}
+					if (shell && typeof shell.on === "function") {
+						shell.on("ready", function () { setTimeout(runPostBootIdbMaintenance, 150); });
+					}
+					setTimeout(runPostBootIdbMaintenance, 15000);
 					var savedAssetsIndex = requestedProfile ? window.__minecraftAssetsIndex : null;
 					var savedAssetsRaw = requestedProfile ? shardArr[1] : null;
 					if (requestedProfile && shell && typeof shell.on === "function") {

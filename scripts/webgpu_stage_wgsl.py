@@ -55,9 +55,22 @@ def main():
     if any(name.startswith(WGSL) for name in index):
         raise SystemExit("the bundle already holds WGSL modules")
 
+    def decode_spans(idx):
+        spans = {}
+        cur = 0
+        for name, val in idx.items():
+            if isinstance(val, list):
+                off, length = int(val[0]), int(val[1])
+            else:
+                off, length = cur, int(val)
+                cur += length
+            spans[name] = (off, length)
+        return spans
+
+    spans = decode_spans(index)
     with tempfile.TemporaryDirectory(prefix="webgpu-stage-") as tmp:
         work = Path(tmp)
-        for name, (offset, length) in index.items():
+        for name, (offset, length) in spans.items():
             if name.startswith(("assets/minecraft/shaders/", "assets/minecraft/post_effect/")):
                 path = work / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -66,17 +79,20 @@ def main():
         out = shaders / "wgsl"
         renderpearl = any(p.get("backend") == "renderpearl" for p in json.loads(pipelines.read_text()))
         generate(shaders, out, args.naga, pipelines, emit_locations=renderpearl)
-        parts, offset = [assets], len(assets)
+        new_files = {name: assets[off:off + length] for name, (off, length) in spans.items()}
         added = 0
         for path in sorted(out.rglob("*")):
             if path.is_file():
-                data = path.read_bytes()
-                index[WGSL + path.relative_to(out).as_posix()] = [offset, len(data)]
-                parts.append(data)
-                offset += len(data)
+                new_files[WGSL + path.relative_to(out).as_posix()] = path.read_bytes()
                 added += 1
+    parts = []
+    out_index = {}
+    for name in sorted(new_files):
+        data = new_files[name]
+        out_index[name] = len(data)
+        parts.append(data)
     assets = b"".join(parts)
-    index_json = compact(index)
+    index_json = compact(out_index)
     (site / "assets.bin.gz").write_bytes(gzip.compress(assets, 6))
     (site / "assets_index.json.gz").write_bytes(gzip.compress(index_json, 6))
     meta_path = site / "shard_meta.json"

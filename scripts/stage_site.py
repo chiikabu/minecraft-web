@@ -359,6 +359,13 @@ def bundle(entries):
         offset += len(data)
     return b"".join(parts), index
 
+def bundle_compact(entries):
+    index, parts = {}, []
+    for name, data in sorted(entries, key=lambda kv: kv[0]):
+        index[name] = len(data)
+        parts.append(data)
+    return b"".join(parts), index
+
 def intact(store, objects, name, verify=False):
     entry = objects.get(name)
     if not entry:
@@ -699,17 +706,21 @@ def build(args, out, work):
             print("extra:     %d bundled web resource asset(s)" % extra_count)
         lazy_assets, lazy_blobs = ({}, {}) if args.inline_unifont else extract_lazy_assets(files, LAZY_UNIFONT_ASSETS)
         json_min_count, json_min_saved = minify_json_assets(files)
-        assets, assets_index = bundle(files.items())
+        struct_files = {name: files.pop(name) for name in sorted(files) if name.startswith("data/minecraft/structure/")}
+        assets, assets_index = bundle_compact(files.items())
         index_json = compact_json(assets_index)
+        structures_bin, structures_index = bundle_compact(struct_files.items()) if struct_files else (b"", {})
+        structures_index_json = compact_json(structures_index) if struct_files else b""
 
         languages, listing, sounds, sound_manifest = launcher_content(args, objects, notes)
 
         merged = ["assets/" + SOUND_MANIFEST] + ["assets/" + name for name in sounds] \
             + ["assets/minecraft/lang/%s.json" % code for code in languages] \
             + list(lazy_assets)
-        if set(merged) & set(assets_index):
+        bundled_keys = set(assets_index) | set(structures_index)
+        if set(merged) & bundled_keys:
             raise StageError("launcher objects collide with bundled assets: %s"
-                             % some(sorted(set(merged) & set(assets_index))))
+                             % some(sorted(set(merged) & bundled_keys)))
         packed = (sorted(digest for code, digest in languages.items() if BOOT_PACK_LANGUAGE.fullmatch(code))
                   if args.pack_english else [])
         if packed:
@@ -736,6 +747,9 @@ def build(args, out, work):
                 {"key": "objectsMap", "url": "objects_sha.json", "gzip": False},
             ],
         }
+        if struct_files:
+            shard_meta["structuresIndexSha256"] = sha256(structures_index_json)
+            shard_meta["structuresSha256"] = sha256(structures_bin)
         outputs = {
             "assets.bin.gz": gz(assets),
             "assets_index.json.gz": gz(index_json),
@@ -750,11 +764,17 @@ def build(args, out, work):
             "version.json": version_json,
             "sounds.json": sound_manifest,
         }
+        if struct_files:
+            outputs["structures.bin.gz"] = gz(structures_bin)
+            outputs["structures_index.json.gz"] = gz(structures_index_json)
         if pipelines:
             outputs["pipelines.json"] = pipelines
         if args.raw_assets:
             outputs["assets.bin"] = assets
             outputs["assets_index.json"] = index_json
+            if struct_files:
+                outputs["structures.bin"] = structures_bin
+                outputs["structures_index.json"] = structures_index_json
         for name, data in outputs.items():
             path = out / name
             path.parent.mkdir(parents=True, exist_ok=True)

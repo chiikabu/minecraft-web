@@ -113,16 +113,27 @@ public final class WebAudio {
 	@JSBody(params = { "path" }, script = "return (typeof __minecraftObjectUrl === 'function') ? __minecraftObjectUrl(path) : path;")
 	private static native String objectUrl(String path);
 
+	@JSBody(params = {}, script =
+		"if (globalThis.__minecraftEmbeddedWorker) { return false; }"
+		+ "var t = globalThis.__minecraftSoundsIndexText;"
+		+ "if (typeof t === 'string') { return t.length > 2; }"
+		+ "var f = globalThis.__minecraftFiles;"
+		+ "if (f && typeof f === 'object' && Object.prototype.hasOwnProperty.call(f, 'sounds_index.json')) {"
+		+ "  var s = String(f['sounds_index.json'] || ''); return s.length > 2;"
+		+ "}"
+		+ "return true;")
+	private static native boolean mayHaveAudio();
+
 	private static void ensureArmed() {
 		if (armed) {
 			return;
 		}
 		armed = true;
 		installDebug(WebAudio::debugJson);
-		if (hashes().isEmpty()) {
-			System.out.println("[26.3-web] no sounds served; audio stays silent");
-		} else if (!hasWebAudio()) {
+		if (!hasWebAudio()) {
 			System.out.println("[26.3-web] no WebAudio in this browser; audio stays silent");
+		} else if (!mayHaveAudio()) {
+			System.out.println("[26.3-web] no sounds served; audio stays silent");
 		} else {
 			audioAvailable = true;
 			armGesture(WebAudio::ensureContext);

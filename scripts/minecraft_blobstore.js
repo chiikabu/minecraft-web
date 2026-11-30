@@ -24,6 +24,8 @@
     root.__minecraftHasCacheHints = api.hasHints;
     root.__minecraftAddCacheHint = api.addHint;
     root.__minecraftRemoveCacheHint = api.removeHint;
+    root.__minecraftSetCacheWritesDeferred = api.setWritesDeferred;
+    root.__minecraftFlushCacheWrites = api.flushDeferredWrites;
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
@@ -204,6 +206,44 @@
     if (changed) { writeHints(hintKey, h); }
   }
 
+  var writesDeferred = false;
+  var deferredPutQueue = [];
+  var deferredDraining = false;
+
+  function drainDeferredPuts() {
+    if (deferredDraining) { return; }
+    deferredDraining = true;
+    function next() {
+      if (!deferredPutQueue.length) {
+        deferredDraining = false;
+        return;
+      }
+      var item = deferredPutQueue.shift();
+      try {
+        Promise.resolve(item.store.put(item.key, item.bytes)).then(function () {
+          if (item.hintKey) { addHint(item.hintKey, item.key); }
+        }, function () {}).then(next, next);
+      } catch (e) {
+        next();
+      }
+    }
+    next();
+  }
+
+  function setWritesDeferred(flag) {
+    writesDeferred = !!flag;
+    if (!writesDeferred && deferredPutQueue.length) {
+      drainDeferredPuts();
+    }
+  }
+
+  function flushDeferredWrites() {
+    writesDeferred = false;
+    if (deferredPutQueue.length) {
+      drainDeferredPuts();
+    }
+  }
+
   function fetchThenCache(store, key, urls, opts) {
     opts = opts || {};
     var hintKey = (store && store._hintKey) ? store._hintKey : null;
@@ -211,14 +251,18 @@
     function downloadAndStore() {
       return fetchFirst(urls, 0, !!opts.decompress).then(function (bytes) {
         if (store) {
-          var doPut = function () {
-            try {
-              Promise.resolve(store.put(key, bytes)).then(function () {
-                if (hintKey) { addHint(hintKey, key); }
-              }, function () {});
-            } catch (e) {}
-          };
-          if (typeof setTimeout === "function") { setTimeout(doPut, 60); } else { doPut(); }
+          if (writesDeferred) {
+            deferredPutQueue.push({ store: store, key: key, bytes: bytes, hintKey: hintKey });
+          } else {
+            var doPut = function () {
+              try {
+                Promise.resolve(store.put(key, bytes)).then(function () {
+                  if (hintKey) { addHint(hintKey, key); }
+                }, function () {});
+              } catch (e) {}
+            };
+            if (typeof setTimeout === "function") { setTimeout(doPut, 60); } else { doPut(); }
+          }
         }
         return bytes;
       });
@@ -301,6 +345,8 @@
     prune: prune,
     hasHints: storeHasHints,
     addHint: storeAddHint,
-    removeHint: storeRemoveHint
+    removeHint: storeRemoveHint,
+    setWritesDeferred: setWritesDeferred,
+    flushDeferredWrites: flushDeferredWrites
   };
 });

@@ -182,6 +182,7 @@ public class WebMain {
 		net.minecraft.server.MinecraftServer.maxPrepareLevelsSteps = 200;
 		net.minecraft.server.MinecraftServer.worldScreenshotsSupported = false;
 		net.minecraft.server.packs.resources.ReloadableResourceManager.forceProfiledReload = true;
+		net.minecraft.client.sounds.SoundManager.web263BeforePrepareHook = WebPackResources::ensureAudioIndexed;
 
 		WebPackResources.preload();
 

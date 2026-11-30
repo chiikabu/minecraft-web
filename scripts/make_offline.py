@@ -185,14 +185,26 @@ def _opt_json(data):
     except Exception:
         return data, False
 
+def _decode_index_spans(index_obj):
+    spans = {}
+    cur = 0
+    for path, val in index_obj.items():
+        if isinstance(val, list):
+            off, length = int(val[0]), int(val[1])
+        else:
+            off, length = cur, int(val)
+            cur += length
+        spans[path] = (off, length)
+    return spans
+
 def optimize_assets_bundle(assets_bytes, index_bytes):
     """Losslessly pre-unpack gzipped .nbt, .zip, PNG IDAT zlib streams, and minify .json inside assets.bin."""
-    index = json.loads(index_bytes.decode("utf-8"))
+    spans = _decode_index_spans(json.loads(index_bytes.decode("utf-8")))
     out_chunks = []
     new_index = {}
-    cursor = 0
     counts = {"nbt": 0, "zip": 0, "png": 0, "json": 0}
-    for path, (off, length) in sorted(index.items(), key=lambda kv: (kv[1][0], kv[0])):
+    for path in sorted(spans):
+        off, length = spans[path]
         data = assets_bytes[off:off + length]
         low = path.lower()
         if low.endswith(".nbt"):
@@ -211,9 +223,8 @@ def optimize_assets_bundle(assets_bytes, index_bytes):
             data, ok = _opt_json(data)
             if ok:
                 counts["json"] += 1
-        new_index[path] = [cursor, len(data)]
+        new_index[path] = len(data)
         out_chunks.append(data)
-        cursor += len(data)
     new_index_bytes = json.dumps(new_index, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return b"".join(out_chunks), new_index_bytes, counts
 
@@ -582,16 +593,27 @@ BOOT = r""""use strict";
 		if (typeof createImageBitmap !== "function" || !indexText || !assetsBin || !assetsBin.byteLength) { return; }
 		if (/[?&]nopanoramabitmap(?:[=&]|$)/.test(location.search)) { return; }
 		var suffixOrder = [1, 3, 5, 4, 0, 2];
-		var prefix = '"assets/minecraft/textures/gui/title/background/panorama_';
+		var prefix = "assets/minecraft/textures/gui/title/background/panorama_";
+		var idxObj = typeof indexText === "string" ? JSON.parse(indexText) : indexText;
+		if (!idxObj || typeof idxObj !== "object") { return; }
+		var spans = {};
+		var wanted = {};
+		var remaining = 6;
+		for (var wi = 0; wi < 6; wi++) { wanted[prefix + suffixOrder[wi] + ".png"] = true; }
+		var keys = Object.keys(idxObj);
+		var cur = 0;
+		for (var ki = 0; ki < keys.length && remaining > 0; ki++) {
+			var k = keys[ki], e = idxObj[k], o0, l0;
+			if (Array.isArray(e)) { o0 = e[0] | 0; l0 = e[1] | 0; }
+			else { o0 = cur; l0 = e | 0; cur += l0; }
+			if (wanted[k]) { spans[k] = [o0, l0]; remaining--; }
+		}
+		if (remaining > 0) { return; }
 		var promises = new Array(6);
 		var opts = { imageOrientation: "flipY", premultiplyAlpha: "none", colorSpaceConversion: "none" };
 		for (var i = 0; i < 6; i++) {
-			var key = prefix + suffixOrder[i] + '.png"';
-			var at = indexText.indexOf(key);
-			if (at < 0) { return; }
-			var m = /^\s*:\s*\[\s*(\d+)\s*,\s*(\d+)\s*\]/.exec(indexText.slice(at + key.length, at + key.length + 48));
-			if (!m) { return; }
-			var off = parseInt(m[1], 10), len = parseInt(m[2], 10);
+			var sp = spans[prefix + suffixOrder[i] + ".png"];
+			var off = sp[0], len = sp[1];
 			if (!(off >= 0 && len > 0 && off + len <= assetsBin.byteLength)) { return; }
 			var slice = assetsBin.subarray(off, off + len);
 			promises[i] = createImageBitmap(new Blob([slice], { type: "image/png" }), opts);
@@ -1429,15 +1451,26 @@ def build_archive(sounds_mode, xz_preset, xz_extreme, zig, shaderpacks_dir=None,
     else:
         raw_assets = gzip.decompress(read(os.path.join(SRC, "assets.bin.gz")))
         raw_index = gzip.decompress(read(os.path.join(SRC, "assets_index.json.gz")))
+        spans_map = _decode_index_spans(json.loads(raw_index.decode("utf-8")))
+        extra_chunks = []
+        cursor = len(raw_assets)
+        struct_bin_path = os.path.join(SRC, "structures.bin.gz")
+        struct_idx_path = os.path.join(SRC, "structures_index.json.gz")
+        if os.path.isfile(struct_bin_path) and os.path.isfile(struct_idx_path):
+            s_bin = gzip.decompress(read(struct_bin_path))
+            s_spans = _decode_index_spans(json.loads(gzip.decompress(read(struct_idx_path)).decode("utf-8")))
+            for s_path, (s_off, s_len) in sorted(s_spans.items()):
+                if s_path in spans_map:
+                    continue
+                spans_map[s_path] = (cursor + s_off, s_len)
+            extra_chunks.append(s_bin)
+            cursor += len(s_bin)
         lazy_path = os.path.join(SRC, "lazy_assets.json")
         if os.path.isfile(lazy_path):
             lazy_map = json.loads(text(lazy_path))
             if lazy_map:
-                idx_obj = json.loads(raw_index.decode("utf-8"))
-                extra = []
-                cursor = len(raw_assets)
                 for asset_path, sha in sorted(lazy_map.items()):
-                    if asset_path in idx_obj:
+                    if asset_path in spans_map:
                         continue
                     obj_path = os.path.join(SRC, "objects", sha[:2], sha)
                     if not os.path.isfile(obj_path):
@@ -1447,12 +1480,15 @@ def build_archive(sounds_mode, xz_preset, xz_extreme, zig, shaderpacks_dir=None,
                     blob = read(obj_path)
                     if hashlib.sha1(blob).hexdigest() != sha:
                         raise ValueError("lazy asset %s does not match its hash" % obj_path)
-                    idx_obj[asset_path] = [cursor, len(blob)]
-                    extra.append(blob)
+                    spans_map[asset_path] = (cursor, len(blob))
+                    extra_chunks.append(blob)
                     cursor += len(blob)
-                if extra:
-                    raw_assets = raw_assets + b"".join(extra)
-                    raw_index = json.dumps(idx_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        if extra_chunks:
+            raw_assets = raw_assets + b"".join(extra_chunks)
+            raw_index = json.dumps(
+                {k: [off, length] for k, (off, length) in sorted(spans_map.items())},
+                separators=(",", ":")
+            ).encode("utf-8")
         assets, index, opt_counts = optimize_assets_bundle(raw_assets, raw_index)
         raw_assets_len = len(raw_assets)
         if shared_cache is not None:
