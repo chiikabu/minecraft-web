@@ -162,7 +162,7 @@ public class TCharacter extends TObject implements TComparable<TCharacter> {
     }
 
     public static boolean isBmpCodePoint(int codePoint) {
-        return codePoint > 0 && codePoint <= MAX_VALUE;
+        return codePoint >= 0 && codePoint <= MAX_VALUE;
     }
 
     public static boolean isSupplementaryCodePoint(int codePoint) {
@@ -493,7 +493,7 @@ public class TCharacter extends TObject implements TComparable<TCharacter> {
         int r = count;
         --count;
         for (int i = 0; i < count; ++i) {
-            if (isHighSurrogate(a[offset]) && isLowSurrogate(a[offset + i + 1])) {
+            if (isHighSurrogate(a[offset + i]) && isLowSurrogate(a[offset + i + 1])) {
                 --r;
                 ++i;
             }
@@ -518,7 +518,7 @@ public class TCharacter extends TObject implements TComparable<TCharacter> {
         } else {
             int i;
             for (i = codePointOffset; i < 0 && index > 0; ++i) {
-                if (index > 0 && isLowSurrogate(seq.charAt(index - 1))
+                if (index > 1 && isLowSurrogate(seq.charAt(index - 1))
                         && isHighSurrogate(seq.charAt(index - 2))) {
                     index -= 2;
                 } else {
@@ -540,7 +540,7 @@ public class TCharacter extends TObject implements TComparable<TCharacter> {
         if (codePointOffset >= 0) {
             int i;
             for (i = 0; i < codePointOffset && index < start + count; ++i) {
-                if (index < count - 1 && isHighSurrogate(a[index])
+                if (index < start + count - 1 && isHighSurrogate(a[index])
                         && isLowSurrogate(a[index + 1])) {
                     index += 2;
                 } else {
@@ -553,7 +553,7 @@ public class TCharacter extends TObject implements TComparable<TCharacter> {
         } else {
             int i;
             for (i = codePointOffset; i < 0 && index > start; ++i) {
-                if (index > start && isLowSurrogate(a[index - 1])
+                if (index > start + 1 && isLowSurrogate(a[index - 1])
                         && isHighSurrogate(a[index - 2])) {
                     index -= 2;
                 } else {

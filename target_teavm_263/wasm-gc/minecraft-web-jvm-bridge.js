@@ -1770,13 +1770,7 @@
 
 		ctx.makeObj = function (className, props) {
 			var resolved = ctx.aliases[className] || className;
-			var obj = null;
-			if (rt && typeof rt.allocObject === "function") {
-				try { obj = rt.allocObject(resolved); } catch (e) { obj = null; }
-			}
-			if (!obj || typeof obj !== "object") {
-				obj = Object.create(ctx.getProto(resolved));
-			}
+			var obj = Object.create(ctx.getProto(resolved));
 			obj.__cls = resolved;
 			obj.__class = resolved;
 			obj.$class = resolved;
@@ -2072,84 +2066,7 @@
 		}, ["clone", "clone()Ljava/lang/Object;"]);
 		ctx.regClass("java/lang/Object", { superName: null, methods: objMethods });
 
-		function clsInternalName(c) { return String((c && (c._internalName || c._name)) || "java/lang/Object"); }
-		var classMethods = {};
-		var classStatics = {};
-		addOverloads(classMethods, function () {
-			return clsInternalName(this).replace(/\//g, ".");
-		}, ["getName", "getName()Ljava/lang/String;", "getCanonicalName", "getCanonicalName()Ljava/lang/String;", "getTypeName", "getTypeName()Ljava/lang/String;"]);
-		addOverloads(classMethods, function () {
-			var n = clsInternalName(this);
-			var idx = Math.max(n.lastIndexOf("/"), n.lastIndexOf("$"));
-			return idx >= 0 ? n.slice(idx + 1) : n;
-		}, ["getSimpleName", "getSimpleName()Ljava/lang/String;"]);
-		addOverloads(classMethods, function (obj) {
-			if (obj === null || obj === undefined) { return false; }
-			var rawN = clsInternalName(this);
-			var target = ctx.aliases[rawN] || rawN;
-			if (target === "java/lang/Object") { return true; }
-			var actual = getClassNameOf(obj);
-			if (actual === target || (ctx.aliases[actual] || actual) === target) { return true; }
-			if (rt && typeof rt.isInstanceOf === "function") {
-				try { return !!rt.isInstanceOf(obj, target); } catch (e) {}
-			}
-			// Walk native hierarchy
-			var cur = ctx.aliases[actual] || actual;
-			while (cur) {
-				if (cur === target) { return true; }
-				var d = ctx.nativeDefs[cur];
-				if (!d) { break; }
-				if (d.interfaces && d.interfaces.indexOf(target) >= 0) { return true; }
-				cur = d.superName;
-			}
-			return false;
-		}, ["isInstance", "isInstance(Ljava/lang/Object;)Z"]);
-		addOverloads(classMethods, function (obj) { return obj; }, ["cast", "cast(Ljava/lang/Object;)Ljava/lang/Object;"]);
-		addOverloads(classMethods, function (other) {
-			if (!other) { return false; }
-			var tRaw = clsInternalName(this), sRaw = clsInternalName(other);
-			var target = ctx.aliases[tRaw] || tRaw;
-			var sub = ctx.aliases[sRaw] || sRaw;
-			if (target === "java/lang/Object" || target === sub) { return true; }
-			var cur = sub;
-			while (cur) {
-				if (cur === target) { return true; }
-				var d = ctx.nativeDefs[cur];
-				if (!d) { break; }
-				if (d.interfaces && d.interfaces.indexOf(target) >= 0) { return true; }
-				cur = d.superName;
-			}
-			return false;
-		}, ["isAssignableFrom", "isAssignableFrom(Ljava/lang/Class;)Z"]);
-		addOverloads(classMethods, function () {
-			var d = ctx.nativeDefs[clsInternalName(this)];
-			return !!(d && d.isInterface);
-		}, ["isInterface", "isInterface()Z"]);
-		addOverloads(classMethods, function () {
-			return clsInternalName(this).indexOf("[") === 0;
-		}, ["isArray", "isArray()Z"]);
-		addOverloads(classMethods, function () {
-			return !!this._isPrimitive || "ZBSCIJFDV".indexOf(clsInternalName(this)) >= 0;
-		}, ["isPrimitive", "isPrimitive()Z"]);
-		addOverloads(classMethods, function () {
-			var d = ctx.nativeDefs[clsInternalName(this)];
-			return !!(d && d.superName === "java/lang/Enum");
-		}, ["isEnum", "isEnum()Z"]);
-		addOverloads(classMethods, function () {
-			var d = ctx.nativeDefs[clsInternalName(this)];
-			return d && d.superName ? ctx.getClassObj(d.superName) : null;
-		}, ["getSuperclass", "getSuperclass()Ljava/lang/Class;"]);
-		addOverloads(classMethods, function () {
-			return "class " + clsInternalName(this).replace(/\//g, ".");
-		}, ["toString", "toString()Ljava/lang/String;"]);
-		addOverloads(classMethods, function (other) {
-			return !!(other && clsInternalName(other) === clsInternalName(this));
-		}, ["equals", "equals(Ljava/lang/Object;)Z"]);
-		addOverloads(classMethods, function () { return javaStringHash(clsInternalName(this)); }, ["hashCode", "hashCode()I"]);
-		addOverloads(classStatics, function (dotName) {
-			return ctx.getClassObj(toJsStr(dotName).replace(/\./g, "/"));
-		}, ["forName", "forName(Ljava/lang/String;)Ljava/lang/Class;"]);
-		ctx.regClass("java/lang/Class", { methods: classMethods, staticMethods: classStatics });
+		// java/lang/Class is owned by translator.js (buildJavaLangClassMethods)
 
 		var strMethods = {};
 		var strStatics = {};
@@ -2660,65 +2577,211 @@
 			}
 		});
 
+		function throwNFE(msg) {
+			if (rt && typeof rt.makeException === "function") {
+				throw rt.makeException("java/lang/NumberFormatException", msg);
+			}
+			var err = new Error("NumberFormatException: " + msg);
+			err.__javaClass = "java/lang/NumberFormatException";
+			throw err;
+		}
+		function parseJavaBigIntRadix(raw, rad, unsigned, maxBits) {
+			if (raw === null || raw === undefined) { throwNFE("Cannot parse null string"); }
+			var s = toJsStr(raw);
+			var r = rad | 0;
+			if (r < 2 || r > 36) { throwNFE("radix " + r + " out of range"); }
+			var len = s.length;
+			if (len === 0) { throwNFE('For input string: ""'); }
+			var i = 0;
+			var neg = false;
+			var c0 = s.charCodeAt(0);
+			if (c0 === 45) {
+				if (unsigned) { throwNFE('Illegal leading minus sign on unsigned string "' + s + '"'); }
+				neg = true;
+				i = 1;
+			} else if (c0 === 43) {
+				i = 1;
+			}
+			if (i >= len) { throwNFE('For input string: "' + s + '"'); }
+			var acc = 0n;
+			var bRad = BigInt(r);
+			for (; i < len; i++) {
+				var ch = s.charCodeAt(i);
+				var d;
+				if (ch >= 48 && ch <= 57) { d = ch - 48; }
+				else if (ch >= 65 && ch <= 90) { d = ch - 55; }
+				else if (ch >= 97 && ch <= 122) { d = ch - 87; }
+				else { throwNFE('For input string: "' + s + '"'); }
+				if (d >= r) { throwNFE('For input string: "' + s + '"'); }
+				acc = acc * bRad + BigInt(d);
+			}
+			if (neg) { acc = -acc; }
+			if (unsigned) {
+				var uMax = (1n << BigInt(maxBits)) - 1n;
+				if (acc < 0n || acc > uMax) { throwNFE('Value out of range for unsigned ' + maxBits + '-bit: "' + s + '"'); }
+			} else {
+				var sMin = -(1n << BigInt(maxBits - 1));
+				var sMax = (1n << BigInt(maxBits - 1)) - 1n;
+				if (acc < sMin || acc > sMax) { throwNFE('Value out of range for ' + maxBits + '-bit: "' + s + '"'); }
+			}
+			return acc;
+		}
+		function parseJavaIntStrict(raw, rad, unsigned, bits) {
+			var acc = parseJavaBigIntRadix(raw, rad !== undefined ? toInt(rad) : 10, unsigned, bits);
+			if (bits === 8) { return (Number(acc) << 24) >> 24; }
+			if (bits === 16) { return (Number(acc) << 16) >> 16; }
+			return Number(BigInt.asIntN(32, acc)) | 0;
+		}
+		function parseJavaLongStrict(raw, rad, unsigned) {
+			var acc = parseJavaBigIntRadix(raw, rad !== undefined ? toInt(rad) : 10, unsigned, 64);
+			return makeLong(ctx, BigInt.asIntN(64, acc));
+		}
+		var JAVA_FLOAT_DEC_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[fFdD]?$/;
+		var JAVA_FLOAT_HEX_RE = /^[+-]?0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)[pP][+-]?\d+[fFdD]?$/;
+		function parseJavaDoubleStrict(raw) {
+			if (raw === null || raw === undefined) { throwNFE("Cannot parse null string"); }
+			var s = toJsStr(raw);
+			var start = 0, end = s.length;
+			while (start < end && s.charCodeAt(start) <= 32) { start++; }
+			while (end > start && s.charCodeAt(end - 1) <= 32) { end--; }
+			if (start === end) { throwNFE("empty String"); }
+			var t = (start === 0 && end === s.length) ? s : s.slice(start, end);
+			if (t === "NaN" || t === "+NaN" || t === "-NaN") { return NaN; }
+			if (t === "Infinity" || t === "+Infinity") { return Infinity; }
+			if (t === "-Infinity") { return -Infinity; }
+			if (JAVA_FLOAT_DEC_RE.test(t)) {
+				var last = t.charCodeAt(t.length - 1);
+				var numStr = (last === 70 || last === 102 || last === 68 || last === 100) ? t.slice(0, -1) : t;
+				return Number(numStr);
+			}
+			if (JAVA_FLOAT_HEX_RE.test(t)) {
+				var lastH = t.charCodeAt(t.length - 1);
+				var hStr = (lastH === 70 || lastH === 102 || lastH === 68 || lastH === 100) ? t.slice(0, -1) : t;
+				var sign = 1;
+				if (hStr.charCodeAt(0) === 45) { sign = -1; hStr = hStr.slice(1); }
+				else if (hStr.charCodeAt(0) === 43) { hStr = hStr.slice(1); }
+				var pIdx = hStr.search(/[pP]/);
+				var mant = hStr.slice(2, pIdx);
+				var exp = parseInt(hStr.slice(pIdx + 1), 10);
+				var dot = mant.indexOf(".");
+				var intPart = dot >= 0 ? mant.slice(0, dot) : mant;
+				var fracPart = dot >= 0 ? mant.slice(dot + 1) : "";
+				var val = (intPart ? parseInt(intPart, 16) : 0);
+				if (fracPart) { val += parseInt(fracPart, 16) / Math.pow(16, fracPart.length); }
+				return sign * val * Math.pow(2, exp);
+			}
+			throwNFE('For input string: "' + s + '"');
+		}
+		function toBigInt64(v) {
+			if (typeof v === "bigint") { return BigInt.asIntN(64, v); }
+			if (v && typeof v === "object") {
+				var nv = numValOf(v);
+				if (typeof nv === "bigint") { return BigInt.asIntN(64, nv); }
+				return BigInt.asIntN(64, BigInt(Math.trunc(toNum(nv)) || 0));
+			}
+			return BigInt.asIntN(64, BigInt(Math.trunc(toNum(v)) || 0));
+		}
+		function compareJavaFloat(a, b) {
+			if (a < b) { return -1; }
+			if (a > b) { return 1; }
+			if (a !== a) { return b !== b ? 0 : 1; }
+			if (b !== b) { return -1; }
+			if (a === 0 && b === 0) {
+				var sa = 1 / a, sb = 1 / b;
+				return sa === sb ? 0 : (sa < sb ? -1 : 1);
+			}
+			return 0;
+		}
+
 		function makeNumWrapper(clsName, primDesc, parseFn, coerceFn, staticsExtra, methodsExtra) {
+			var isLong = primDesc === "J";
+			var isFloat = primDesc === "F" || primDesc === "D";
+			var eqFn = isLong
+				? function (o) { return !!(o && getClassNameOf(o) === clsName && toBigInt64(numValOf(o)) === toBigInt64(numValOf(this))); }
+				: (isFloat
+					? function (o) { return !!(o && getClassNameOf(o) === clsName && Object.is(toNum(numValOf(o)), toNum(numValOf(this)))); }
+					: function (o) { return !!(o && getClassNameOf(o) === clsName && toNum(numValOf(o)) === toNum(numValOf(this))); });
+			var hcFn = isLong
+				? function () { var u = BigInt.asUintN(64, toBigInt64(numValOf(this))); return Number((u ^ (u >> 32n)) & 0xffffffffn) | 0; }
+				: function () { return toInt(numValOf(this)); };
+			var cmpInstFn = isLong
+				? function (o) { var a = toBigInt64(numValOf(this)), b = toBigInt64(o); return a < b ? -1 : (a > b ? 1 : 0); }
+				: (isFloat
+					? function (o) { return compareJavaFloat(toNum(numValOf(this)), toNum(o)); }
+					: function (o) { var a = toNum(numValOf(this)), b = toNum(o); return a < b ? -1 : (a > b ? 1 : 0); });
+			var cmpStaticFn = isLong
+				? function (a, b) { var ba = toBigInt64(a), bb = toBigInt64(b); return ba < bb ? -1 : (ba > bb ? 1 : 0); }
+				: (isFloat
+					? function (a, b) { return compareJavaFloat(toNum(a), toNum(b)); }
+					: function (a, b) { var na = toNum(a), nb = toNum(b); return na < nb ? -1 : (na > nb ? 1 : 0); });
 			var m = {
-				"<init>": function (v) { this._numValue = coerceFn(isJavaString(v) ? parseFn(toJsStr(v)) : v); this.value = this._numValue; },
+				"<init>": function (v) { this._numValue = coerceFn(isJavaString(v) ? parseFn(v) : v); this.value = this._numValue; },
 				toString: function () { var nv = numValOf(this); return typeof nv === "bigint" ? nv.toString() : String(nv); },
 				"toString()Ljava/lang/String;": function () { var nv = numValOf(this); return typeof nv === "bigint" ? nv.toString() : String(nv); },
-				equals: function (o) { return !!(o && getClassNameOf(o) === clsName && toNum(numValOf(o)) === toNum(numValOf(this))); },
-				"equals(Ljava/lang/Object;)Z": function (o) { return !!(o && getClassNameOf(o) === clsName && toNum(numValOf(o)) === toNum(numValOf(this))); },
-				hashCode: function () { return toInt(numValOf(this)); },
-				"hashCode()I": function () { return toInt(numValOf(this)); },
-				compareTo: function (o) { var a = toNum(numValOf(this)), b = toNum(o); return a < b ? -1 : (a > b ? 1 : 0); },
-				"compareTo(Ljava/lang/Object;)I": function (o) { var a = toNum(numValOf(this)), b = toNum(o); return a < b ? -1 : (a > b ? 1 : 0); }
+				equals: eqFn,
+				"equals(Ljava/lang/Object;)Z": eqFn,
+				hashCode: hcFn,
+				"hashCode()I": hcFn,
+				compareTo: cmpInstFn,
+				"compareTo(Ljava/lang/Object;)I": cmpInstFn
 			};
 			m["<init>(" + primDesc + ")V"] = function (v) { this._numValue = coerceFn(v); this.value = this._numValue; };
-			m["<init>(Ljava/lang/String;)V"] = function (s) { this._numValue = coerceFn(parseFn(toJsStr(s))); this.value = this._numValue; };
-			m["compareTo(L" + clsName + ";)I"] = m.compareTo;
+			m["<init>(Ljava/lang/String;)V"] = function (s) { this._numValue = coerceFn(parseFn(s)); this.value = this._numValue; };
+			m["compareTo(L" + clsName + ";)I"] = cmpInstFn;
 			if (methodsExtra) { Object.assign(m, methodsExtra); }
+			var numProto = null;
+			function allocBox(cv) {
+				var o = Object.create(numProto || ctx.getProto(clsName));
+				o.__cls = clsName;
+				o.__class = clsName;
+				o.$class = clsName;
+				o._numValue = cv;
+				o.value = cv;
+				return o;
+			}
 			var boxCache = (primDesc === "B" || primDesc === "S" || primDesc === "I" || primDesc === "J") ? new Array(256) : null;
 			function boxVal(cv) {
 				if (boxCache) {
-					if (primDesc === "J") {
+					if (isLong) {
 						if (typeof cv === "bigint") {
 							if (cv >= -128n && cv <= 127n) {
 								var bi = Number(cv) + 128;
 								var bc = boxCache[bi];
 								if (bc && typeof bc._numValue === "bigint") { return bc; }
-								return (boxCache[bi] = ctx.makeObj(clsName, { _numValue: cv, value: cv }));
+								return (boxCache[bi] = allocBox(cv));
 							}
 						} else if (typeof cv === "number" && cv >= -128 && cv <= 127 && (cv | 0) === cv) {
 							var ni = (cv | 0) + 128;
 							var nc = boxCache[ni];
 							if (nc && typeof nc._numValue === "number") { return nc; }
-							return (boxCache[ni] = ctx.makeObj(clsName, { _numValue: cv, value: cv }));
+							return (boxCache[ni] = allocBox(cv));
 						}
 					} else if (cv >= -128 && cv <= 127) {
 						var idx = (cv | 0) + 128;
-						return boxCache[idx] || (boxCache[idx] = ctx.makeObj(clsName, { _numValue: cv, value: cv }));
+						return boxCache[idx] || (boxCache[idx] = allocBox(cv));
 					}
 				}
-				return ctx.makeObj(clsName, { _numValue: cv, value: cv });
+				return allocBox(cv);
 			}
 			var sm = {};
 			sm["valueOf(" + primDesc + ")L" + clsName + ";"] = function (v) {
 				return boxVal(coerceFn(v));
 			};
 			sm["valueOf(Ljava/lang/String;)L" + clsName + ";"] = function (s) {
-				return boxVal(coerceFn(parseFn(toJsStr(s))));
+				return boxVal(coerceFn(parseFn(s)));
 			};
 			sm["valueOf"] = function (v) {
-				return boxVal(coerceFn(isJavaString(v) ? parseFn(toJsStr(v)) : v));
+				return boxVal(coerceFn(isJavaString(v) ? parseFn(v) : v));
 			};
 			sm["toString(" + primDesc + ")Ljava/lang/String;"] = function (v) {
 				var cv = coerceFn(v);
 				return typeof cv === "bigint" ? cv.toString() : String(cv);
 			};
-			sm["compare(" + primDesc + primDesc + ")I"] = function (a, b) {
-				var na = toNum(a), nb = toNum(b);
-				return na < nb ? -1 : (na > nb ? 1 : 0);
-			};
-			sm["compare"] = sm["compare(" + primDesc + primDesc + ")I"];
+			sm["compare(" + primDesc + primDesc + ")I"] = cmpStaticFn;
+			sm["compare"] = cmpStaticFn;
+			if (isLong) {
+				sm["hashCode(J)I"] = function (v) { var u = BigInt.asUintN(64, toBigInt64(v)); return Number((u ^ (u >> 32n)) & 0xffffffffn) | 0; };
+			}
 			if (staticsExtra && staticsExtra.methods) { Object.assign(sm, staticsExtra.methods); }
 			ctx.regClass(clsName, {
 				superName: "java/lang/Number",
@@ -2727,6 +2790,7 @@
 				methods: m,
 				staticMethods: sm
 			});
+			numProto = ctx.getProto(clsName);
 			if (rt) {
 				if (primDesc === "I") { rt._boxInt = function (v) { return boxVal(v | 0); }; }
 				else if (primDesc === "J") { rt._boxLong = function (v) { return boxVal(coerceFn(v)); }; }
@@ -2739,15 +2803,15 @@
 		}
 
 		// Integer
-		var boxIntCached = makeNumWrapper("java/lang/Integer", "I", function (s, r) { return parseInt(s, r || 10) | 0; }, toInt, {
+		var boxIntCached = makeNumWrapper("java/lang/Integer", "I", function (s, r) { return parseJavaIntStrict(s, r, false, 32); }, toInt, {
 			fields: { MAX_VALUE: 2147483647, MIN_VALUE: -2147483648, SIZE: 32, BYTES: 4, TYPE: ctx.getClassObj("I") },
 			methods: {
-				parseInt: function (s, r) { return parseInt(toJsStr(s), r ? toInt(r) : 10) | 0; },
-				"parseInt(Ljava/lang/String;)I": function (s) { return parseInt(toJsStr(s), 10) | 0; },
-				"parseInt(Ljava/lang/String;I)I": function (s, r) { return parseInt(toJsStr(s), toInt(r)) | 0; },
-				"parseUnsignedInt(Ljava/lang/String;)I": function (s) { return parseInt(toJsStr(s), 10) | 0; },
-				"parseUnsignedInt(Ljava/lang/String;I)I": function (s, r) { return parseInt(toJsStr(s), toInt(r)) | 0; },
-				"valueOf(Ljava/lang/String;I)Ljava/lang/Integer;": function (s, r) { return boxIntCached(parseInt(toJsStr(s), toInt(r)) | 0); },
+				parseInt: function (s, r) { return parseJavaIntStrict(s, r, false, 32); },
+				"parseInt(Ljava/lang/String;)I": function (s) { return parseJavaIntStrict(s, 10, false, 32); },
+				"parseInt(Ljava/lang/String;I)I": function (s, r) { return parseJavaIntStrict(s, r, false, 32); },
+				"parseUnsignedInt(Ljava/lang/String;)I": function (s) { return parseJavaIntStrict(s, 10, true, 32); },
+				"parseUnsignedInt(Ljava/lang/String;I)I": function (s, r) { return parseJavaIntStrict(s, r, true, 32); },
+				"valueOf(Ljava/lang/String;I)Ljava/lang/Integer;": function (s, r) { return boxIntCached(parseJavaIntStrict(s, r, false, 32)); },
 				"toString(II)Ljava/lang/String;": function (n, r) { return toInt(n).toString(toInt(r)); },
 				toHexString: function (n) { return (toInt(n) >>> 0).toString(16); },
 				"toHexString(I)Ljava/lang/String;": function (n) { return (toInt(n) >>> 0).toString(16); },
@@ -2789,10 +2853,6 @@
 		var longFields = { SIZE: 64, BYTES: 8, TYPE: ctx.getClassObj("J") };
 		Object.defineProperty(longFields, "MAX_VALUE", { enumerable: true, get: function () { return ctx.longMode.useBigInt && typeof BigInt === "function" ? BigInt("9223372036854775807") : 9007199254740991; } });
 		Object.defineProperty(longFields, "MIN_VALUE", { enumerable: true, get: function () { return ctx.longMode.useBigInt && typeof BigInt === "function" ? BigInt("-9223372036854775808") : -9007199254740991; } });
-		function toBigInt64(v) {
-			if (typeof v === "bigint") { return BigInt.asIntN(64, v); }
-			return BigInt.asIntN(64, BigInt(Math.trunc(toNum(v)) || 0));
-		}
 		function longNLZ(v) {
 			var b = BigInt.asUintN(64, toBigInt64(v));
 			if (b === 0n) { return 64; }
@@ -2856,28 +2916,18 @@
 			var ub = BigInt.asUintN(64, toBigInt64(b));
 			return ua < ub ? -1 : (ua > ub ? 1 : 0);
 		}
-		makeNumWrapper("java/lang/Long", "J", function (s, r) {
-			var str = toJsStr(s).trim();
-			var rad = r ? toInt(r) : 10;
-			if (ctx.longMode.useBigInt && typeof BigInt === "function" && rad === 10) { return BigInt(str); }
-			return makeLong(ctx, parseInt(str, rad));
+		var boxLongCached = makeNumWrapper("java/lang/Long", "J", function (s, r) {
+			return parseJavaLongStrict(s, r, false);
 		}, function (v) { observeLongArg(ctx, v); return makeLong(ctx, v); }, {
 			fields: longFields,
 			methods: {
-				parseLong: function (s, r) { return makeLong(ctx, parseInt(toJsStr(s), r ? toInt(r) : 10)); },
-				"parseLong(Ljava/lang/String;)J": function (s) {
-					var str = toJsStr(s).trim();
-					if (ctx.longMode.useBigInt && typeof BigInt === "function") { return BigInt(str); }
-					return makeLong(ctx, parseInt(str, 10));
-				},
-				"parseLong(Ljava/lang/String;I)J": function (s, r) { return makeLong(ctx, parseInt(toJsStr(s), toInt(r))); },
-				parseUnsignedLong: function (s, r) { return makeLong(ctx, parseInt(toJsStr(s), r ? toInt(r) : 10)); },
-				"parseUnsignedLong(Ljava/lang/String;)J": function (s) {
-					var str = toJsStr(s).trim();
-					if (ctx.longMode.useBigInt && typeof BigInt === "function") { return BigInt.asIntN(64, BigInt(str)); }
-					return makeLong(ctx, parseInt(str, 10));
-				},
-				"parseUnsignedLong(Ljava/lang/String;I)J": function (s, r) { return makeLong(ctx, parseInt(toJsStr(s), toInt(r))); },
+				parseLong: function (s, r) { return parseJavaLongStrict(s, r, false); },
+				"parseLong(Ljava/lang/String;)J": function (s) { return parseJavaLongStrict(s, 10, false); },
+				"parseLong(Ljava/lang/String;I)J": function (s, r) { return parseJavaLongStrict(s, r, false); },
+				parseUnsignedLong: function (s, r) { return parseJavaLongStrict(s, r, true); },
+				"parseUnsignedLong(Ljava/lang/String;)J": function (s) { return parseJavaLongStrict(s, 10, true); },
+				"parseUnsignedLong(Ljava/lang/String;I)J": function (s, r) { return parseJavaLongStrict(s, r, true); },
+				"valueOf(Ljava/lang/String;I)Ljava/lang/Long;": function (s, r) { return boxLongCached(parseJavaLongStrict(s, r, false)); },
 				toHexString: function (n) { return typeof n === "bigint" ? BigInt.asUintN(64, n).toString(16) : (Math.trunc(toNum(n)) >>> 0).toString(16); },
 				"toHexString(J)Ljava/lang/String;": function (n) { return typeof n === "bigint" ? BigInt.asUintN(64, n).toString(16) : (Math.trunc(toNum(n)) >>> 0).toString(16); },
 				toBinaryString: function (n) { return BigInt.asUintN(64, toBigInt64(n)).toString(2); },
@@ -2920,11 +2970,11 @@
 		var f32Buf = new ArrayBuffer(4);
 		var f32View = new Float32Array(f32Buf);
 		var i32View = new Int32Array(f32Buf);
-		makeNumWrapper("java/lang/Float", "F", parseFloat, function (v) { return Math.fround(toNum(v)); }, {
+		makeNumWrapper("java/lang/Float", "F", function (s) { return Math.fround(parseJavaDoubleStrict(s)); }, function (v) { return Math.fround(toNum(v)); }, {
 			fields: { MAX_VALUE: 3.4028235e38, MIN_VALUE: 1.4e-45, NaN: NaN, POSITIVE_INFINITY: Infinity, NEGATIVE_INFINITY: -Infinity, SIZE: 32, BYTES: 4, TYPE: ctx.getClassObj("F") },
 			methods: {
-				parseFloat: function (s) { return Math.fround(parseFloat(toJsStr(s))); },
-				"parseFloat(Ljava/lang/String;)F": function (s) { return Math.fround(parseFloat(toJsStr(s))); },
+				parseFloat: function (s) { return Math.fround(parseJavaDoubleStrict(s)); },
+				"parseFloat(Ljava/lang/String;)F": function (s) { return Math.fround(parseJavaDoubleStrict(s)); },
 				isNaN: function (v) { return isNaN(toNum(v)); },
 				"isNaN(F)Z": function (v) { return isNaN(toNum(v)); },
 				isInfinite: function (v) { var n = toNum(v); return n === Infinity || n === -Infinity; },
@@ -2944,11 +2994,11 @@
 		var f64Buf = new ArrayBuffer(8);
 		var f64View = new Float64Array(f64Buf);
 		var u32View = new Uint32Array(f64Buf);
-		makeNumWrapper("java/lang/Double", "D", parseFloat, toNum, {
+		makeNumWrapper("java/lang/Double", "D", parseJavaDoubleStrict, toNum, {
 			fields: { MAX_VALUE: Number.MAX_VALUE, MIN_VALUE: Number.MIN_VALUE, NaN: NaN, POSITIVE_INFINITY: Infinity, NEGATIVE_INFINITY: -Infinity, SIZE: 64, BYTES: 8, TYPE: ctx.getClassObj("D") },
 			methods: {
-				parseDouble: function (s) { return parseFloat(toJsStr(s)); },
-				"parseDouble(Ljava/lang/String;)D": function (s) { return parseFloat(toJsStr(s)); },
+				parseDouble: function (s) { return parseJavaDoubleStrict(s); },
+				"parseDouble(Ljava/lang/String;)D": function (s) { return parseJavaDoubleStrict(s); },
 				isNaN: function (v) { return isNaN(toNum(v)); },
 				"isNaN(D)Z": function (v) { return isNaN(toNum(v)); },
 				isInfinite: function (v) { var n = toNum(v); return n === Infinity || n === -Infinity; },
@@ -2980,20 +3030,22 @@
 		});
 
 		// Byte & Short
-		makeNumWrapper("java/lang/Byte", "B", function (s, r) { return ((parseInt(s, r || 10) << 24) >> 24); }, function (v) { return (toInt(v) << 24) >> 24; }, {
+		makeNumWrapper("java/lang/Byte", "B", function (s, r) { return parseJavaIntStrict(s, r, false, 8); }, function (v) { return (toInt(v) << 24) >> 24; }, {
 			fields: { MAX_VALUE: 127, MIN_VALUE: -128, SIZE: 8, BYTES: 1, TYPE: ctx.getClassObj("B") },
 			methods: {
-				parseByte: function (s, r) { return (parseInt(toJsStr(s), r ? toInt(r) : 10) << 24) >> 24; },
-				"parseByte(Ljava/lang/String;)B": function (s) { return (parseInt(toJsStr(s), 10) << 24) >> 24; },
+				parseByte: function (s, r) { return parseJavaIntStrict(s, r, false, 8); },
+				"parseByte(Ljava/lang/String;)B": function (s) { return parseJavaIntStrict(s, 10, false, 8); },
+				"parseByte(Ljava/lang/String;I)B": function (s, r) { return parseJavaIntStrict(s, r, false, 8); },
 				toUnsignedInt: function (b) { return toInt(b) & 0xff; },
 				"toUnsignedInt(B)I": function (b) { return toInt(b) & 0xff; }
 			}
 		});
-		makeNumWrapper("java/lang/Short", "S", function (s, r) { return ((parseInt(s, r || 10) << 16) >> 16); }, function (v) { return (toInt(v) << 16) >> 16; }, {
+		makeNumWrapper("java/lang/Short", "S", function (s, r) { return parseJavaIntStrict(s, r, false, 16); }, function (v) { return (toInt(v) << 16) >> 16; }, {
 			fields: { MAX_VALUE: 32767, MIN_VALUE: -32768, SIZE: 16, BYTES: 2, TYPE: ctx.getClassObj("S") },
 			methods: {
-				parseShort: function (s, r) { return (parseInt(toJsStr(s), r ? toInt(r) : 10) << 16) >> 16; },
-				"parseShort(Ljava/lang/String;)S": function (s) { return (parseInt(toJsStr(s), 10) << 16) >> 16; },
+				parseShort: function (s, r) { return parseJavaIntStrict(s, r, false, 16); },
+				"parseShort(Ljava/lang/String;)S": function (s) { return parseJavaIntStrict(s, 10, false, 16); },
+				"parseShort(Ljava/lang/String;I)S": function (s, r) { return parseJavaIntStrict(s, r, false, 16); },
 				toUnsignedInt: function (s) { return toInt(s) & 0xffff; },
 				"toUnsignedInt(S)I": function (s) { return toInt(s) & 0xffff; }
 			}
@@ -4106,14 +4158,36 @@
 			if (o === null || o === undefined) { return arguments.length >= 2 && defStr !== undefined ? toJsStr(defStr) : "null"; }
 			return javaToString(rt, o);
 		}, ["toString", "toString(Ljava/lang/Object;)Ljava/lang/String;", "toString(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/String;"]);
+		function throwJavaNpe(msgStr) {
+			if (rt && typeof rt.makeException === "function") {
+				throw rt.makeException("java/lang/NullPointerException", msgStr || "");
+			}
+			var err = new Error(msgStr || "NullPointerException");
+			err.__javaClass = "java/lang/NullPointerException";
+			throw err;
+		}
 		addOverloads(objectsStatics, function (o, msg) {
 			if (o === null || o === undefined) {
-				var err = new Error(msg ? toJsStr(msg) : "NullPointerException");
-				err.__javaClass = "java/lang/NullPointerException";
-				throw err;
+				var msgStr = "";
+				if (msg !== null && msg !== undefined) {
+					if (typeof msg === "object" && !isJavaString(msg)) {
+						var supplied = invokeJavaCallback(rt, msg, "get", "()Ljava/lang/Object;", []);
+						msgStr = supplied !== null && supplied !== undefined ? toJsStr(supplied) : "";
+					} else {
+						msgStr = toJsStr(msg);
+					}
+				}
+				throwJavaNpe(msgStr);
 			}
 			return o;
-		}, ["requireNonNull", "requireNonNull(Ljava/lang/Object;)Ljava/lang/Object;", "requireNonNull(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;", "requireNonNull(Ljava/lang/Object;Ljava/util/function/Supplier;)Ljava/lang/Object;"]);
+		}, ["requireNonNull", "requireNonNull(Ljava/lang/Object;)Ljava/lang/Object;", "requireNonNull(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;"]);
+		addOverloads(objectsStatics, function (o, sup) {
+			if (o === null || o === undefined) {
+				var supplied = sup !== null && sup !== undefined ? invokeJavaCallback(rt, sup, "get", "()Ljava/lang/Object;", []) : null;
+				throwJavaNpe(supplied !== null && supplied !== undefined ? toJsStr(supplied) : "");
+			}
+			return o;
+		}, ["requireNonNull(Ljava/lang/Object;Ljava/util/function/Supplier;)Ljava/lang/Object;"]);
 		addOverloads(objectsStatics, function (o, defVal) { return o !== null && o !== undefined ? o : defVal; }, ["requireNonNullElse", "requireNonNullElse(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"]);
 		addOverloads(objectsStatics, function (o, sup) { return o !== null && o !== undefined ? o : invokeJavaCallback(rt, sup, "get", "()Ljava/lang/Object;", []); }, ["requireNonNullElseGet", "requireNonNullElseGet(Ljava/lang/Object;Ljava/util/function/Supplier;)Ljava/lang/Object;"]);
 		addOverloads(objectsStatics, function (o) { return o === null || o === undefined; }, ["isNull", "isNull(Ljava/lang/Object;)Z"]);
@@ -4824,7 +4898,23 @@
 			if (wm && isWeakKey(k)) { return wm.has(k); }
 			return mapMethods.containsKey.call(this, k);
 		}, ["containsKey", "containsKey(Ljava/lang/Object;)Z"]);
-		addOverloads(weakMapMethods, function (k) {
+		addOverloads(weakMapMethods, function (k, v) {
+			var wm = wmGet(this);
+			if (wm && isWeakKey(k)) {
+				if (arguments.length >= 2) {
+					if (wm.has(k) && javaEquals(rt, wm.get(k), v)) {
+						wm.delete(k);
+						return true;
+					}
+					return false;
+				}
+				var prev = wm.has(k) ? wm.get(k) : null;
+				wm.delete(k);
+				return prev;
+			}
+			return arguments.length >= 2 ? mapMethods["remove(Ljava/lang/Object;Ljava/lang/Object;)Z"].call(this, k, v) : mapMethods.remove.call(this, k);
+		}, ["remove"]);
+		weakMapMethods["remove(Ljava/lang/Object;)Ljava/lang/Object;"] = function (k) {
 			var wm = wmGet(this);
 			if (wm && isWeakKey(k)) {
 				var prev = wm.has(k) ? wm.get(k) : null;
@@ -4832,7 +4922,45 @@
 				return prev;
 			}
 			return mapMethods.remove.call(this, k);
-		}, ["remove", "remove(Ljava/lang/Object;)Ljava/lang/Object;"]);
+		};
+		weakMapMethods["remove(Ljava/lang/Object;Ljava/lang/Object;)Z"] = function (k, v) {
+			var wm = wmGet(this);
+			if (wm && isWeakKey(k)) {
+				if (wm.has(k) && javaEquals(rt, wm.get(k), v)) {
+					wm.delete(k);
+					return true;
+				}
+				return false;
+			}
+			return mapMethods["remove(Ljava/lang/Object;Ljava/lang/Object;)Z"].call(this, k, v);
+		};
+		addOverloads(weakMapMethods, function (other) {
+			if (!other) { return; }
+			if (Array.isArray(other._entries)) {
+				for (var i = 0; i < other._entries.length; i++) {
+					weakMapMethods.put.call(this, other._entries[i][0], other._entries[i][1]);
+				}
+			} else if (typeof other.entrySet === "function") {
+				var es = other.entrySet();
+				var items = collectIterable(es);
+				for (var j = 0; j < items.length; j++) {
+					var e = items[j];
+					if (e) { weakMapMethods.put.call(this, e._key !== undefined ? e._key : e.key, e._val !== undefined ? e._val : e.value); }
+				}
+			}
+		}, ["putAll", "putAll(Ljava/util/Map;)V"]);
+		addOverloads(weakMapMethods, function (k, v) {
+			var wm = wmGet(this);
+			if (wm && isWeakKey(k)) {
+				if (wm.has(k)) {
+					var ex = wm.get(k);
+					if (ex !== null && ex !== undefined) { return ex; }
+				}
+				wm.set(k, v);
+				return null;
+			}
+			return mapMethods.putIfAbsent.call(this, k, v);
+		}, ["putIfAbsent", "putIfAbsent(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"]);
 		addOverloads(weakMapMethods, function (k, fn) {
 			var wm = wmGet(this);
 			if (wm && isWeakKey(k)) {
@@ -4846,6 +4974,69 @@
 			}
 			return mapMethods.computeIfAbsent.call(this, k, fn);
 		}, ["computeIfAbsent", "computeIfAbsent(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;"]);
+		addOverloads(weakMapMethods, function (k, fn) {
+			var wm = wmGet(this);
+			if (wm && isWeakKey(k)) {
+				if (!wm.has(k)) { return null; }
+				var oldV = wm.get(k);
+				if (oldV === null || oldV === undefined) { return null; }
+				var nv = invokeJavaCallback(rt, fn, "apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", [k, oldV]);
+				if (nv !== null && nv !== undefined) { wm.set(k, nv); return nv; }
+				wm.delete(k);
+				return null;
+			}
+			return mapMethods.computeIfPresent.call(this, k, fn);
+		}, ["computeIfPresent", "computeIfPresent(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;"]);
+		addOverloads(weakMapMethods, function (k, fn) {
+			var wm = wmGet(this);
+			if (wm && isWeakKey(k)) {
+				var oldV = wm.has(k) ? wm.get(k) : null;
+				var nv = invokeJavaCallback(rt, fn, "apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", [k, oldV]);
+				if (nv !== null && nv !== undefined) { wm.set(k, nv); return nv; }
+				wm.delete(k);
+				return null;
+			}
+			return mapMethods.compute.call(this, k, fn);
+		}, ["compute", "compute(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;"]);
+		addOverloads(weakMapMethods, function (k, val, fn) {
+			var wm = wmGet(this);
+			if (wm && isWeakKey(k)) {
+				var oldV = wm.has(k) ? wm.get(k) : null;
+				var nv = (oldV === null || oldV === undefined)
+					? val
+					: invokeJavaCallback(rt, fn, "apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", [oldV, val]);
+				if (nv === null || nv === undefined) { wm.delete(k); return null; }
+				wm.set(k, nv);
+				return nv;
+			}
+			return mapMethods.merge.call(this, k, val, fn);
+		}, ["merge", "merge(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;"]);
+		weakMapMethods["replace(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"] = function (k, v) {
+			var wm = wmGet(this);
+			if (wm && isWeakKey(k)) {
+				if (!wm.has(k)) { return null; }
+				var prev = wm.get(k);
+				wm.set(k, v);
+				return prev;
+			}
+			return mapMethods["replace(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"].call(this, k, v);
+		};
+		weakMapMethods["replace(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z"] = function (k, oldV, newV) {
+			var wm = wmGet(this);
+			if (wm && isWeakKey(k)) {
+				if (wm.has(k) && javaEquals(rt, wm.get(k), oldV)) {
+					wm.set(k, newV);
+					return true;
+				}
+				return false;
+			}
+			return mapMethods["replace(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z"].call(this, k, oldV, newV);
+		};
+		weakMapMethods.replace = function (k, a, b) {
+			return arguments.length >= 3
+				? weakMapMethods["replace(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z"].call(this, k, a, b)
+				: weakMapMethods["replace(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"].call(this, k, a);
+		};
 		addOverloads(weakMapMethods, function () {
 			if (typeof WeakMap === "function") { this._wm = new WeakMap(); }
 			mapEntries(this).length = 0;
@@ -6369,29 +6560,7 @@
 				getCount: function () { return makeLong(ctx, this._count | 0); }
 			}
 		});
-		ctx.regClass("java/lang/ref/Reference", {
-			methods: {
-				"<init>": function (v) {
-					if (v !== null && v !== undefined && (typeof v === "object" || typeof v === "function") && typeof WeakRef === "function") {
-						this._wref = new WeakRef(v);
-						this._ref = null;
-					} else {
-						this._wref = null;
-						this._ref = v;
-					}
-				},
-				get: function () {
-					if (this._wref) {
-						var d = this._wref.deref();
-						return d !== undefined ? d : null;
-					}
-					return this._ref !== undefined ? this._ref : null;
-				},
-				clear: function () { this._wref = null; this._ref = null; }
-			}
-		});
-		ctx.regClass("java/lang/ref/WeakReference", { superName: "java/lang/ref/Reference" });
-		ctx.regClass("java/lang/ref/SoftReference", { superName: "java/lang/ref/Reference" });
+		// java/lang/ref/Reference, WeakReference, SoftReference, PhantomReference are owned by translator.js
 		ctx.regClass("java/lang/management/MemoryUsage", {
 			methods: {
 				getInit: function () { return makeLong(ctx, 64 * 1024 * 1024); },
@@ -6620,14 +6789,6 @@
 			}
 			if (!inst && rt && typeof rt.newObject === "function") {
 				try { inst = rt.newObject(cls); } catch (e) { inst = null; }
-			}
-			if (!inst && rt && typeof rt.allocObject === "function") {
-				try {
-					inst = rt.allocObject(cls);
-					if (typeof rt.invokeSpecial === "function") {
-						try { rt.invokeSpecial(inst, cls, "<init>", "()V", []); } catch (e2) {}
-					}
-				} catch (e1) { inst = null; }
 			}
 			if (!inst) {
 				inst = ctx.makeObj(cls);
@@ -7020,7 +7181,7 @@
 		addOverloads(guavaMapsStatics, function () { return ctx.makeObj("java/util/concurrent/ConcurrentHashMap", { _entries: [] }); }, ["newConcurrentMap"]);
 		addOverloads(guavaMapsStatics, function () { return ctx.makeObj("java/util/EnumMap", { _entries: [] }); }, ["newEnumMap"]);
 		addOverloads(guavaMapsStatics, function () { return ctx.makeObj("java/util/IdentityHashMap", { _entries: [] }); }, ["newIdentityHashMap"]);
-		addOverloads(guavaMapsStatics, function () { return ctx.makeObj("java/util/TreeMap", { _entries: [] }); }, ["newTreeMap"]);
+		addOverloads(guavaMapsStatics, function () { return ctx.makeObj("java/util/TreeMap", { _entries: [] }); }, ["newTreeMap", "newTreeMap()Ljava/util/TreeMap;"]);
 		ctx.regClass("com/google/common/collect/Maps", { staticMethods: guavaMapsStatics });
 
 		var immListStatics = {
@@ -14993,9 +15154,6 @@
 		if (rt && typeof rt.newInstance === "function") {
 			try { inst = rt.newInstance(mixinClassName); } catch (e) { inst = null; }
 		}
-		if (!inst && rt && typeof rt.allocObject === "function") {
-			try { inst = rt.allocObject(mixinClassName); } catch (e) { inst = null; }
-		}
 		if (!inst) { inst = { __cls: mixinClassName, __class: mixinClassName, $class: mixinClassName }; }
 		else {
 			inst.__cls = mixinClassName;
@@ -15554,25 +15712,30 @@
 			if (names) {
 				for (var ni = 0; ni < lvt.length; ni++) {
 					var le = lvt[ni];
-					if (names.indexOf(le.name) >= 0) {
+					var leSlot = typeof le.slot === "number" ? le.slot : le.index;
+					if (names.indexOf(le.name) >= 0 && typeof leSlot === "number") {
 						if (pc === undefined || pc < 0 || (pc >= le.startPc && pc <= le.startPc + le.length)) {
-							return le.index;
+							return leSlot;
 						}
 					}
 				}
 				for (var ni2 = 0; ni2 < lvt.length; ni2++) {
-					if (names.indexOf(lvt[ni2].name) >= 0) { return lvt[ni2].index; }
+					var le2 = lvt[ni2];
+					var le2Slot = typeof le2.slot === "number" ? le2.slot : le2.index;
+					if (names.indexOf(le2.name) >= 0 && typeof le2Slot === "number") { return le2Slot; }
 				}
 			}
 			var seen = 0;
 			var matchedSlots = [];
 			for (var li = 0; li < lvt.length; li++) {
 				var e = lvt[li];
-				if (e.name === "this" && e.index === 0 && !meta.isStatic) { continue; }
+				var eSlot = typeof e.slot === "number" ? e.slot : e.index;
+				if (typeof eSlot !== "number") { continue; }
+				if (e.name === "this" && eSlot === 0 && !meta.isStatic) { continue; }
 				if (isWildObj ? (e.descriptor && (e.descriptor.charAt(0) === "L" || e.descriptor.charAt(0) === "[")) : (e.descriptor === wantDesc)) {
-					if (matchedSlots.indexOf(e.index) < 0) {
-						matchedSlots.push(e.index);
-						if (ord < 0 || seen === ord) { return e.index; }
+					if (matchedSlots.indexOf(eSlot) < 0) {
+						matchedSlots.push(eSlot);
+						if (ord < 0 || seen === ord) { return eSlot; }
 						seen++;
 					}
 				}
@@ -16317,6 +16480,39 @@
 			return null;
 		}
 
+		function ensureBridgedTargetDef(canonTarget) {
+			if (ctx.nativeDefs[canonTarget]) { return ctx.nativeDefs[canonTarget]; }
+			var nCls = (rt && rt.nativeClasses && typeof rt.nativeClasses.get === "function")
+				? rt.nativeClasses.get(canonTarget) : null;
+			if (nCls) {
+				var methods = Object.create(null);
+				if (nCls.methods) {
+					var mks = Object.keys(nCls.methods);
+					for (var mi = 0; mi < mks.length; mi++) {
+						methods[mks[mi]] = nCls.methods[mks[mi]];
+					}
+				}
+				var sFields = nCls.staticFields || {};
+				var def = {
+					name: canonTarget,
+					superName: nCls.superName !== undefined ? nCls.superName : (canonTarget === "java/lang/Object" ? null : "java/lang/Object"),
+					interfaces: Array.isArray(nCls.interfaces) ? nCls.interfaces.slice() : [],
+					isInterface: !!nCls.isInterface,
+					statics: sFields,
+					staticFields: sFields,
+					fields: {},
+					methods: methods,
+					_ownMethods: true,
+					staticMethods: Object.create(null),
+					ctor: nCls.ctor || null,
+					construct: nCls.ctor || null
+				};
+				ctx.nativeDefs[canonTarget] = def;
+				return def;
+			}
+			return ctx.regClass(canonTarget, {});
+		}
+
 		// Tier-3: Universal Bridged-Method Weaving on ctx.nativeDefs[canonTarget]
 		function weaveBridgedMethod(canonTarget, targetDef, resolvedSpec, kind, atPos, mixinName, mxMethod, mxDesc, mxStatic, mxClsObj, mxDef, paramMeta) {
 			var wantName = stripMethodSpec(resolvedSpec);
@@ -16324,11 +16520,35 @@
 			var wantDesc = (paren >= 0 && wantName.charAt(0) !== "/") ? resolvedSpec.slice(paren) : null;
 			var keysToWrap = [];
 			if (wantName && wantName.charAt(0) !== "/" && wantName.indexOf("*") < 0) {
-				if (wantDesc) { keysToWrap.push(wantName + wantDesc); }
-				if (keysToWrap.indexOf(wantName) < 0) { keysToWrap.push(wantName); }
+				if (wantDesc) {
+					var fullSpecKey = wantName + wantDesc;
+					keysToWrap.push(fullSpecKey);
+					var nClsCheck = (rt && rt.nativeClasses && typeof rt.nativeClasses.get === "function")
+						? rt.nativeClasses.get(canonTarget) : null;
+					var hasFullNow = !!((targetDef.methods && Object.prototype.hasOwnProperty.call(targetDef.methods, fullSpecKey)) ||
+						(targetDef.staticMethods && Object.prototype.hasOwnProperty.call(targetDef.staticMethods, fullSpecKey)) ||
+						(nClsCheck && nClsCheck.methods && Object.prototype.hasOwnProperty.call(nClsCheck.methods, fullSpecKey)));
+					var hasBareNow = !!((targetDef.methods && Object.prototype.hasOwnProperty.call(targetDef.methods, wantName)) ||
+						(targetDef.staticMethods && Object.prototype.hasOwnProperty.call(targetDef.staticMethods, wantName)) ||
+						(nClsCheck && nClsCheck.methods && Object.prototype.hasOwnProperty.call(nClsCheck.methods, wantName)));
+					if (hasBareNow || !hasFullNow) {
+						if (keysToWrap.indexOf(wantName) < 0) { keysToWrap.push(wantName); }
+					}
+				} else {
+					keysToWrap.push(wantName);
+				}
 			} else {
-				// Wildcard / regex against existing bridged methods
-				var existingKeys = Object.keys(targetDef.methods || {});
+				// Wildcard / regex against existing bridged & translator native methods
+				var existingKeyMap = Object.create(null);
+				var defKeys = Object.keys(targetDef.methods || {});
+				for (var di = 0; di < defKeys.length; di++) { existingKeyMap[defKeys[di]] = true; }
+				var nClsWild = (rt && rt.nativeClasses && typeof rt.nativeClasses.get === "function")
+					? rt.nativeClasses.get(canonTarget) : null;
+				if (nClsWild && nClsWild.methods) {
+					var nKeys = Object.keys(nClsWild.methods);
+					for (var ni = 0; ni < nKeys.length; ni++) { existingKeyMap[nKeys[ni]] = true; }
+				}
+				var existingKeys = Object.keys(existingKeyMap);
 				for (var ei = 0; ei < existingKeys.length; ei++) {
 					var ek = existingKeys[ei];
 					var ep = ek.indexOf("(");
@@ -16352,10 +16572,22 @@
 				if (!targetDef.methods) { targetDef.methods = {}; }
 				var hasInStatic = !!(targetDef.staticMethods && Object.prototype.hasOwnProperty.call(targetDef.staticMethods, kName));
 				var hasInInst = Object.prototype.hasOwnProperty.call(targetDef.methods, kName);
-				var isTargetStatic = hasInStatic || (mxStatic && !hasInInst);
+				var nClsSnap = (rt && rt.nativeClasses && typeof rt.nativeClasses.get === "function")
+					? rt.nativeClasses.get(canonTarget) : null;
+				var hasInNative = !!(nClsSnap && nClsSnap.methods && Object.prototype.hasOwnProperty.call(nClsSnap.methods, kName));
 				var prevFnM = hasInInst ? targetDef.methods[kName] : null;
 				var prevFnS = hasInStatic ? targetDef.staticMethods[kName] : null;
-				var prevFn = isTargetStatic ? (hasInStatic ? prevFnS : prevFnM) : prevFnM;
+				var prevFnNative = hasInNative ? nClsSnap.methods[kName] : null;
+				var isTargetStatic = hasInStatic || (mxStatic && !hasInInst);
+				var prevFn = isTargetStatic
+					? (hasInStatic ? prevFnS : (hasInInst ? prevFnM : prevFnNative))
+					: (hasInInst ? prevFnM : prevFnNative);
+				if (typeof prevFn !== "function" && wantDesc && kName === wantName + wantDesc) {
+					var bareFallback = (isTargetStatic && targetDef.staticMethods && targetDef.staticMethods[wantName])
+						|| targetDef.methods[wantName]
+						|| (nClsSnap && nClsSnap.methods && nClsSnap.methods[wantName]);
+					if (typeof bareFallback === "function") { prevFn = bareFallback; }
+				}
 				var prevIsFn = typeof prevFn === "function";
 				var prevIsCompiled = prevIsFn && !!prevFn.__isCompiled;
 				var isTailMod = kind === "ModifyReturnValue" || kind === "ModifyExpressionValue" || kind === "ModifyConstant";
@@ -16473,8 +16705,8 @@
 					if (kName.indexOf("(") < 0 && ctx.nativeProtos && ctx.nativeProtos[canonTarget]) {
 						delete ctx.nativeProtos[canonTarget];
 					}
-					var restoreFn = hasInInst ? prevFnM : (hasInStatic ? prevFnS : null);
-					var hasRestore = hasInInst || hasInStatic;
+					var restoreFn = hasInNative ? prevFnNative : (hasInInst ? prevFnM : (hasInStatic ? prevFnS : null));
+					var hasRestore = hasInNative || hasInInst || hasInStatic;
 					var nCls = rt && rt.nativeClasses && typeof rt.nativeClasses.get === "function" ? rt.nativeClasses.get(canonTarget) : null;
 					if (nCls) {
 						if (nCls.methods) {
@@ -16602,12 +16834,12 @@
 					if (curModTarget) {
 						weaveClassLevelToModTarget(shadowClsObj, clsInfo, curModTarget, shadowEntries, implPairs);
 					} else {
-						if (ctIdx === 0 && ctx.nativeDefs[curTarget] &&
+						if (ctIdx === 0 && (ctx.nativeDefs[curTarget] || (rt && rt.nativeClasses && rt.nativeClasses.has(curTarget))) &&
 							(!shadowClsObj.superName || shadowClsObj.superName === "java/lang/Object" ||
 								(rt && typeof rt._isAssignableFrom === "function" && rt._isAssignableFrom(curTarget, shadowClsObj.superName)))) {
 							shadowClsObj.superName = curTarget;
 						}
-						var tgtDef = ctx.nativeDefs[curTarget] || ctx.regClass(curTarget, {});
+						var tgtDef = ensureBridgedTargetDef(curTarget);
 						var allClassIfaces = (clsInfo.interfaces || []).slice();
 						for (var ipk = 0; ipk < implPairs.length; ipk++) { allClassIfaces.push(implPairs[ipk].iface); }
 						if (allClassIfaces.length > 0) {
@@ -16792,7 +17024,7 @@
 							(function (tModCls, methName, methDesc, mem, isAcc, setFlag, ctorFlag, methStatic, mxClsObj) {
 								var fn = function (arg) {
 									if (ctorFlag) {
-										var inst = rt.allocObject ? rt.allocObject(tModCls.name) : rt.newInstance(tModCls.name);
+										var inst = rt.newInstance(tModCls.name);
 										var initDesc = methDesc.slice(0, methDesc.lastIndexOf(")") + 1) + "V";
 										if (rt.invokeSpecial) { rt.invokeSpecial(inst, tModCls.name, "<init>", initDesc, Array.prototype.slice.call(arguments)); }
 										return inst;
@@ -16825,7 +17057,7 @@
 							attached.push({ mixin: mixinName, target: targetCls, method: mName, annotation: accAnn ? "@Accessor" : "@Invoker", hook: "mod-accessor:" + (memberName || mName) });
 							continue;
 						}
-						var targetDef = ctx.nativeDefs[targetCls] || ctx.regClass(targetCls, {});
+						var targetDef = ensureBridgedTargetDef(targetCls);
 						var addedAccIface = false;
 						if (isMixinIface && targetDef.interfaces.indexOf(mixinName) < 0) {
 							targetDef.interfaces.push(mixinName);
@@ -16838,10 +17070,15 @@
 							var mappedMem = (rt && typeof rt.resolveMemberAlias === "function")
 								? rt.resolveMemberAlias(tCls, mem) : mem;
 							var fn = function (arg) {
+								var nClsLive = (rt && rt.nativeClasses && typeof rt.nativeClasses.get === "function")
+									? rt.nativeClasses.get(tCls) : null;
 								if (ctorFlag) {
 									var obj = ctx.makeObj(tCls, {});
-									if (tDef.methods && typeof tDef.methods["<init>"] === "function") {
-										tDef.methods["<init>"].apply(obj, arguments);
+									var initDescB = methDesc.slice(0, methDesc.lastIndexOf(")") + 1) + "V";
+									var initFn = (tDef.methods && (tDef.methods["<init>" + initDescB] || tDef.methods["<init>"]))
+										|| (nClsLive && nClsLive.methods && (nClsLive.methods["<init>" + initDescB] || nClsLive.methods["<init>"]));
+									if (typeof initFn === "function") {
+										initFn.apply(obj, arguments);
 									}
 									return obj;
 								}
@@ -16867,6 +17104,10 @@
 										var mf = tDef.methods[mappedMem + methDesc] || tDef.methods[mappedMem] || tDef.methods[mem];
 										if (typeof mf === "function") { return mf.apply(null, arguments); }
 									}
+									if (nClsLive && nClsLive.methods) {
+										var nmf = nClsLive.methods[mappedMem + methDesc] || nClsLive.methods[mappedMem] || nClsLive.methods[mem];
+										if (typeof nmf === "function") { return nmf.apply(null, arguments); }
+									}
 									return null;
 								}
 								var live = (this && getClassNameOf(this) === tCls) ? this : (resolveTargetLiveObject(ctx, tCls) || this);
@@ -16884,20 +17125,35 @@
 									}
 									return live[mappedMem] !== undefined ? live[mappedMem] : live[mem];
 								}
+								if (tDef.methods && typeof tDef.methods[mappedMem + methDesc] === "function") {
+									return tDef.methods[mappedMem + methDesc].apply(live, arguments);
+								}
+								if (nClsLive && nClsLive.methods && typeof nClsLive.methods[mappedMem + methDesc] === "function") {
+									return nClsLive.methods[mappedMem + methDesc].apply(live, arguments);
+								}
 								if (typeof live[mappedMem] === "function") { return live[mappedMem].apply(live, arguments); }
 								if (typeof live[mem] === "function") { return live[mem].apply(live, arguments); }
 								if (tDef.methods) {
-									var imf = tDef.methods[mappedMem + methDesc] || tDef.methods[mappedMem] || tDef.methods[mem];
+									var imf = tDef.methods[mappedMem] || tDef.methods[mem];
 									if (typeof imf === "function") { return imf.apply(live, arguments); }
+								}
+								if (nClsLive && nClsLive.methods) {
+									var nimf = nClsLive.methods[mappedMem] || nClsLive.methods[mem];
+									if (typeof nimf === "function") { return nimf.apply(live, arguments); }
 								}
 								return null;
 							};
 							var wrappedFn = methDesc.slice(-2) === ")Z" ? wrapJvmBoolFn(fn) : fn;
 							var fullKey = methName + methDesc;
+							var nClsSnap = (rt && rt.nativeClasses && typeof rt.nativeClasses.get === "function") ? rt.nativeClasses.get(tCls) : null;
 							var hadBare = Object.prototype.hasOwnProperty.call(tDef.methods, methName);
 							var prevBare = hadBare ? tDef.methods[methName] : undefined;
 							var hadFull = Object.prototype.hasOwnProperty.call(tDef.methods, fullKey);
 							var prevFull = hadFull ? tDef.methods[fullKey] : undefined;
+							var hadNativeBare = !!(nClsSnap && nClsSnap.methods && Object.prototype.hasOwnProperty.call(nClsSnap.methods, methName));
+							var prevNativeBare = hadNativeBare ? nClsSnap.methods[methName] : undefined;
+							var hadNativeFull = !!(nClsSnap && nClsSnap.methods && Object.prototype.hasOwnProperty.call(nClsSnap.methods, fullKey));
+							var prevNativeFull = hadNativeFull ? nClsSnap.methods[fullKey] : undefined;
 							tDef.methods[methName] = wrappedFn;
 							tDef.methods[fullKey] = wrappedFn;
 							if (mxClsObj && mxClsObj.methods) {
@@ -16915,8 +17171,12 @@
 								if (hadBare) { tDef.methods[methName] = prevBare; } else { delete tDef.methods[methName]; }
 								if (hadFull) { tDef.methods[fullKey] = prevFull; } else { delete tDef.methods[fullKey]; }
 								if (nCls && nCls.methods) {
-									if (hadBare) { nCls.methods[methName] = prevBare; } else { delete nCls.methods[methName]; }
-									if (hadFull) { nCls.methods[fullKey] = prevFull; } else { delete nCls.methods[fullKey]; }
+									if (hadNativeBare) { nCls.methods[methName] = prevNativeBare; }
+									else if (hadBare) { nCls.methods[methName] = prevBare; }
+									else { delete nCls.methods[methName]; }
+									if (hadNativeFull) { nCls.methods[fullKey] = prevNativeFull; }
+									else if (hadFull) { nCls.methods[fullKey] = prevFull; }
+									else { delete nCls.methods[fullKey]; }
 								}
 								if (rmIfaceName) {
 									var ix = tDef.interfaces.indexOf(rmIfaceName);
@@ -17155,7 +17415,7 @@
 					if (tier2Matched) { continue; }
 
 					// TIER 3: Universal Bridged-Method Weaving on ctx.nativeDefs[canonTarget]
-					var bridgedDef = ctx.nativeDefs[canonTarget] || ctx.regClass(canonTarget, {});
+					var bridgedDef = ensureBridgedTargetDef(canonTarget);
 					for (var msIdx3 = 0; msIdx3 < targetMethodSpecs.length; msIdx3++) {
 						var spec3 = mapRefmapEntry(rmMap, targetMethodSpecs[msIdx3]);
 						if (weaveBridgedMethod(canonTarget, bridgedDef, spec3, annKind, atPos, mixinName, mName, mDesc, isStatic, shadowClsObj, mxHDef, paramMeta)) {

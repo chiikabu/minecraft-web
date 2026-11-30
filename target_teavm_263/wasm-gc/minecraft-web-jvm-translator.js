@@ -2984,7 +2984,7 @@
 					// Fields (with per-callsite ICs!)
 					case 0xB2: { // getstatic IC
 						const ref = cp[insn.idx];
-						const cid = addConst({ o: ref.owner, n: ref.name, d: ref.descriptor, sf: null, fn: null, _inList: false });
+						const cid = addConst({ t: 3, o: ref.owner, n: ref.name, d: ref.descriptor, sf: null, fn: null, _inList: false });
 						if (trackEx) bodyLines.push("epc = " + pc + ";");
 						if (replaceWeaves) {
 							const rwid = addConst(replaceWeaves);
@@ -3010,7 +3010,7 @@
 					}
 					case 0xB3: { // putstatic IC
 						const ref = cp[insn.idx];
-						const cid = addConst({ o: ref.owner, n: ref.name, d: ref.descriptor, sf: null, fn: null, _inList: false });
+						const cid = addConst({ t: 3, o: ref.owner, n: ref.name, d: ref.descriptor, sf: null, fn: null, _inList: false });
 						if (trackEx) bodyLines.push("epc = " + pc + ";");
 						if (replaceWeaves) {
 							const rwid = addConst(replaceWeaves);
@@ -3035,7 +3035,7 @@
 					}
 					case 0xB4: { // getfield IC + fast direct property read & inlined mode=2 trap getter
 						const ref = cp[insn.idx];
-						const cid = addConst({ o: ref.owner, n: ref.name, d: ref.descriptor, def: defaultValueForDesc(ref.descriptor), cls: "", fn: "", mode: 0, get: null, _inList: false });
+						const cid = addConst({ t: 4, o: ref.owner, n: ref.name, d: ref.descriptor, def: defaultValueForDesc(ref.descriptor), cls: "", fn: "", mode: 0, get: null, _inList: false });
 						if (trackEx) bodyLines.push("epc = " + pc + ";");
 						if (replaceWeaves) {
 							const rwid = addConst(replaceWeaves);
@@ -3062,7 +3062,7 @@
 					}
 					case 0xB5: { // putfield IC + fast direct property write & inlined mode=2 trap setter
 						const ref = cp[insn.idx];
-						const cid = addConst({ o: ref.owner, n: ref.name, d: ref.descriptor, cls: "", fn: "", mode: 0, set: null, _inList: false });
+						const cid = addConst({ t: 5, o: ref.owner, n: ref.name, d: ref.descriptor, cls: "", fn: "", mode: 0, set: null, _inList: false });
 						if (trackEx) bodyLines.push("epc = " + pc + ";");
 						if (replaceWeaves) {
 							const rwid = addConst(replaceWeaves);
@@ -3097,6 +3097,7 @@
 						const ia = popInvokeArgs(pd.params, true);
 						const canonOwner = rt.resolveClassName(ref.owner);
 						const icObj = {
+							t: 1,
 							o: ref.owner,
 							n: ref.name,
 							d: ref.descriptor,
@@ -3172,6 +3173,7 @@
 						}
 
 						const cid = addConst({
+							t: 2,
 							o: ref.owner,
 							n: ref.name,
 							d: ref.descriptor,
@@ -3226,6 +3228,7 @@
 						}
 
 						const cid = addConst({
+							t: 2,
 							o: ref.owner,
 							n: ref.name,
 							d: ref.descriptor,
@@ -3361,7 +3364,7 @@
 					// Object & array creation, checks, exceptions, monitors
 					case 0xBB: { // new IC
 						const cRef = cp[insn.idx];
-						const cid = addConst({ o: cRef.name, alloc: null, _inList: false });
+						const cid = addConst({ t: 6, o: cRef.name, alloc: null, _inList: false });
 						if (trackEx) bodyLines.push("epc = " + pc + ";");
 						if (replaceWeaves) {
 							const rwid = addConst(replaceWeaves);
@@ -3420,7 +3423,7 @@
 						if (cRef.name === "java/lang/Object") {
 							break;
 						}
-						const cid = addConst({ tgt: cRef.name, cls: "", ok: 0, isStr: false, _inList: false });
+						const cid = addConst({ t: 7, tgt: cRef.name, cls: "", ok: 0, isStr: false, _inList: false });
 						if (trackEx) bodyLines.push("epc = " + pc + ";");
 						if (scalarStackMode) {
 							const topVar = "s" + (curSp - 1);
@@ -3441,7 +3444,7 @@
 							}
 							break;
 						}
-						const cid = addConst({ tgt: cRef.name, cls: "", ok: 0, strOk: 0, _inList: false });
+						const cid = addConst({ t: 8, tgt: cRef.name, cls: "", ok: 0, strOk: 0, _inList: false });
 						if (scalarStackMode) {
 							const oVar = "s" + (--curSp);
 							const dst = "s" + curSp; curSp++; bumpPeak();
@@ -3738,10 +3741,19 @@
 			const invoker = makeInstanceInvoker(found, ic.nArgs, isBoolRetDesc(ic.d));
 			if (typeof obj === "string") {
 				if (ic.cls !== "java/lang/String") {
-					ic.c3 = ic.c2; ic.f3 = ic.f2;
-					ic.c2 = ic.c1; ic.f2 = ic.f1;
-					ic.c1 = ic.cls; ic.f1 = ic.fn;
+					if (ic.c1 === "java/lang/String") {
+						ic.c1 = ic.cls; ic.f1 = ic.fn;
+					} else if (ic.c2 === "java/lang/String") {
+						ic.c2 = ic.c1; ic.f2 = ic.f1;
+						ic.c1 = ic.cls; ic.f1 = ic.fn;
+					} else {
+						ic.c3 = ic.c2; ic.f3 = ic.f2;
+						ic.c2 = ic.c1; ic.f2 = ic.f1;
+						ic.c1 = ic.cls; ic.f1 = ic.fn;
+					}
 					ic.cls = "java/lang/String";
+					ic.fn = invoker;
+				} else {
 					ic.fn = invoker;
 				}
 				ic.isStr = true;
@@ -3789,7 +3801,7 @@
 	}
 
 	function lookupPicFn(ic, obj) {
-		const oc = obj.__cls;
+		const oc = typeof obj === "string" ? "java/lang/String" : obj.__cls;
 		if (!oc) return null;
 		if (oc === ic.c1) return ic.f1;
 		if (oc === ic.c2) return ic.f2;
@@ -8941,31 +8953,31 @@
 		}
 		rt.registerNativeClass("com/google/common/collect/ImmutableList$Builder", {
 			superName: "java/lang/Object",
-			ctor: function () { this._buf = []; },
+			ctor: function () { this._arr = []; },
 			methods: {
-				"<init>()V": function () { this._buf = []; },
-				"add(Ljava/lang/Object;)Lcom/google/common/collect/ImmutableList$Builder;": function (e) { if (!this._buf) this._buf = []; this._buf.push(e); return this; },
-				"add([Ljava/lang/Object;)Lcom/google/common/collect/ImmutableList$Builder;": function (arr) { if (!this._buf) this._buf = []; if (arr) for (let i = 0; i < arr.length; i++) this._buf.push(arr[i]); return this; },
+				"<init>()V": function () { this._arr = []; },
+				"add(Ljava/lang/Object;)Lcom/google/common/collect/ImmutableList$Builder;": function (e) { if (!this._arr) this._arr = []; this._arr.push(e); return this; },
+				"add([Ljava/lang/Object;)Lcom/google/common/collect/ImmutableList$Builder;": function (arr) { if (!this._arr) this._arr = []; if (arr) for (let i = 0; i < arr.length; i++) this._arr.push(arr[i]); return this; },
 				"addAll(Ljava/lang/Iterable;)Lcom/google/common/collect/ImmutableList$Builder;": function (itb) {
-					if (!this._buf) this._buf = [];
+					if (!this._arr) this._arr = [];
 					if (itb) {
 						const it = rt.invokeInterface(itb, "java/lang/Iterable", "iterator", "()Ljava/util/Iterator;", EMPTY_ARGS);
 						while (rt.invokeInterface(it, "java/util/Iterator", "hasNext", "()Z", EMPTY_ARGS)) {
-							this._buf.push(rt.invokeInterface(it, "java/util/Iterator", "next", "()Ljava/lang/Object;", EMPTY_ARGS));
+							this._arr.push(rt.invokeInterface(it, "java/util/Iterator", "next", "()Ljava/lang/Object;", EMPTY_ARGS));
 						}
 					}
 					return this;
 				},
 				"addAll(Ljava/util/Iterator;)Lcom/google/common/collect/ImmutableList$Builder;": function (it) {
-					if (!this._buf) this._buf = [];
+					if (!this._arr) this._arr = [];
 					if (it) {
 						while (rt.invokeInterface(it, "java/util/Iterator", "hasNext", "()Z", EMPTY_ARGS)) {
-							this._buf.push(rt.invokeInterface(it, "java/util/Iterator", "next", "()Ljava/lang/Object;", EMPTY_ARGS));
+							this._arr.push(rt.invokeInterface(it, "java/util/Iterator", "next", "()Ljava/lang/Object;", EMPTY_ARGS));
 						}
 					}
 					return this;
 				},
-				"build()Lcom/google/common/collect/ImmutableList;": function () { return makeImmList(this._buf || []); }
+				"build()Lcom/google/common/collect/ImmutableList;": function () { return makeImmList(this._arr || []); }
 			}
 		});
 		rt.registerNativeClass("com/google/common/collect/ImmutableList", {
@@ -9253,7 +9265,7 @@
 				"newLinkedHashMapWithExpectedSize(I)Ljava/util/LinkedHashMap;": function () { return rt.newInstance("java/util/LinkedHashMap", EMPTY_ARGS); },
 				"newConcurrentMap()Ljava/util/concurrent/ConcurrentMap;": function () { return rt.newInstance("java/util/concurrent/ConcurrentHashMap", EMPTY_ARGS); },
 				"newIdentityHashMap()Ljava/util/IdentityHashMap;": function () { return rt.newInstance("java/util/IdentityHashMap", EMPTY_ARGS); },
-				"newTreeMap()Ljava/util/TreeMap;": function () { return rt.newInstance("java/util/LinkedHashMap", EMPTY_ARGS); },
+				"newTreeMap()Ljava/util/TreeMap;": function () { return rt.newInstance("java/util/TreeMap", EMPTY_ARGS); },
 				"newEnumMap(Ljava/lang/Class;)Ljava/util/EnumMap;": function () { return rt.newInstance("java/util/LinkedHashMap", EMPTY_ARGS); },
 				"immutableEntry(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/Map$Entry;": function (k, v) {
 					return { __cls: "java/util/Map$Entry", _key: k, _val: v, key: k, value: v };
@@ -9653,96 +9665,7 @@
 			}
 		});
 
-		// java/util/function/Function, Predicate, Consumer helpers
-		const identityFn = {
-			__cls: "java/util/function/Function",
-			__interfaces: ["java/util/function/Function"],
-			__samMethodMap: {
-				"apply(Ljava/lang/Object;)Ljava/lang/Object;": function (x) { return x; },
-				"apply": function (x) { return x; }
-			}
-		};
-		rt.registerNativeClass("java/util/function/Function", {
-			superName: "java/lang/Object",
-			isInterface: true,
-			methods: {
-				"identity()Ljava/util/function/Function;": function () { return identityFn; },
-				"identity": function () { return identityFn; },
-				"andThen(Ljava/util/function/Function;)Ljava/util/function/Function;": function (after) {
-					const self = this;
-					const fn = function (x) {
-						const mid = rt.invokeInterface(self, "java/util/function/Function", "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", [x]);
-						return rt.invokeInterface(after, "java/util/function/Function", "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", [mid]);
-					};
-					return { __cls: "java/util/function/Function", __interfaces: ["java/util/function/Function"], __samMethodMap: { "apply(Ljava/lang/Object;)Ljava/lang/Object;": fn, "apply": fn } };
-				},
-				"compose(Ljava/util/function/Function;)Ljava/util/function/Function;": function (before) {
-					const self = this;
-					const fn = function (x) {
-						const mid = rt.invokeInterface(before, "java/util/function/Function", "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", [x]);
-						return rt.invokeInterface(self, "java/util/function/Function", "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", [mid]);
-					};
-					return { __cls: "java/util/function/Function", __interfaces: ["java/util/function/Function"], __samMethodMap: { "apply(Ljava/lang/Object;)Ljava/lang/Object;": fn, "apply": fn } };
-				}
-			}
-		});
-		rt.registerNativeClass("java/util/function/UnaryOperator", {
-			superName: "java/lang/Object",
-			isInterface: true,
-			interfaces: ["java/util/function/Function"],
-			methods: {
-				"identity()Ljava/util/function/UnaryOperator;": function () { return identityFn; }
-			}
-		});
-		rt.registerNativeClass("java/util/function/Predicate", {
-			superName: "java/lang/Object",
-			isInterface: true,
-			methods: {
-				"and(Ljava/util/function/Predicate;)Ljava/util/function/Predicate;": function (other) {
-					const self = this;
-					const fn = function (x) {
-						return (rt.invokeInterface(self, "java/util/function/Predicate", "test", "(Ljava/lang/Object;)Z", [x])
-							&& rt.invokeInterface(other, "java/util/function/Predicate", "test", "(Ljava/lang/Object;)Z", [x])) ? 1 : 0;
-					};
-					return { __cls: "java/util/function/Predicate", __interfaces: ["java/util/function/Predicate"], __samMethodMap: { "test(Ljava/lang/Object;)Z": fn, "test": fn } };
-				},
-				"or(Ljava/util/function/Predicate;)Ljava/util/function/Predicate;": function (other) {
-					const self = this;
-					const fn = function (x) {
-						return (rt.invokeInterface(self, "java/util/function/Predicate", "test", "(Ljava/lang/Object;)Z", [x])
-							|| rt.invokeInterface(other, "java/util/function/Predicate", "test", "(Ljava/lang/Object;)Z", [x])) ? 1 : 0;
-					};
-					return { __cls: "java/util/function/Predicate", __interfaces: ["java/util/function/Predicate"], __samMethodMap: { "test(Ljava/lang/Object;)Z": fn, "test": fn } };
-				},
-				"negate()Ljava/util/function/Predicate;": function () {
-					const self = this;
-					const fn = function (x) {
-						return rt.invokeInterface(self, "java/util/function/Predicate", "test", "(Ljava/lang/Object;)Z", [x]) ? 0 : 1;
-					};
-					return { __cls: "java/util/function/Predicate", __interfaces: ["java/util/function/Predicate"], __samMethodMap: { "test(Ljava/lang/Object;)Z": fn, "test": fn } };
-				},
-				"isEqual(Ljava/lang/Object;)Ljava/util/function/Predicate;": function (target) {
-					const fn = function (x) {
-						return rt.invokeStatic("java/util/Objects", "equals", "(Ljava/lang/Object;Ljava/lang/Object;)Z", [target, x]) ? 1 : 0;
-					};
-					return { __cls: "java/util/function/Predicate", __interfaces: ["java/util/function/Predicate"], __samMethodMap: { "test(Ljava/lang/Object;)Z": fn, "test": fn } };
-				}
-			}
-		});
-		rt.registerNativeClass("java/util/function/Consumer", {
-			superName: "java/lang/Object",
-			isInterface: true,
-			methods: {
-				"andThen(Ljava/util/function/Consumer;)Ljava/util/function/Consumer;": function (after) {
-					const self = this;
-					const fn = function (x) {
-						rt.invokeInterface(self, "java/util/function/Consumer", "accept", "(Ljava/lang/Object;)V", [x]);
-						rt.invokeInterface(after, "java/util/function/Consumer", "accept", "(Ljava/lang/Object;)V", [x]);
-					};
-					return { __cls: "java/util/function/Consumer", __interfaces: ["java/util/function/Consumer"], __samMethodMap: { "accept(Ljava/lang/Object;)V": fn, "accept": fn } };
-				}
-			}
-		});
+		installFunctionalCombinators(rt);
 
 		// java/lang/reflect/RecordComponent (Java 16+)
 		if (!rt.nativeClasses.has("java/lang/reflect/RecordComponent")) {
@@ -10460,6 +10383,99 @@
 		}
 	}
 
+	function installFunctionalCombinators(rt) {
+		// java/util/function/Function, UnaryOperator, Predicate, Consumer combinators
+		const identityFn = {
+			__cls: "java/util/function/Function",
+			__interfaces: ["java/util/function/Function"],
+			__samMethodMap: {
+				"apply(Ljava/lang/Object;)Ljava/lang/Object;": function (x) { return x; },
+				"apply": function (x) { return x; }
+			}
+		};
+		rt.registerNativeClass("java/util/function/Function", {
+			superName: "java/lang/Object",
+			isInterface: true,
+			methods: {
+				"identity()Ljava/util/function/Function;": function () { return identityFn; },
+				"identity": function () { return identityFn; },
+				"andThen(Ljava/util/function/Function;)Ljava/util/function/Function;": function (after) {
+					const self = this;
+					const fn = function (x) {
+						const mid = rt.invokeInterface(self, "java/util/function/Function", "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", [x]);
+						return rt.invokeInterface(after, "java/util/function/Function", "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", [mid]);
+					};
+					return { __cls: "java/util/function/Function", __interfaces: ["java/util/function/Function"], __samMethodMap: { "apply(Ljava/lang/Object;)Ljava/lang/Object;": fn, "apply": fn } };
+				},
+				"compose(Ljava/util/function/Function;)Ljava/util/function/Function;": function (before) {
+					const self = this;
+					const fn = function (x) {
+						const mid = rt.invokeInterface(before, "java/util/function/Function", "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", [x]);
+						return rt.invokeInterface(self, "java/util/function/Function", "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", [mid]);
+					};
+					return { __cls: "java/util/function/Function", __interfaces: ["java/util/function/Function"], __samMethodMap: { "apply(Ljava/lang/Object;)Ljava/lang/Object;": fn, "apply": fn } };
+				}
+			}
+		});
+		rt.registerNativeClass("java/util/function/UnaryOperator", {
+			superName: "java/lang/Object",
+			isInterface: true,
+			interfaces: ["java/util/function/Function"],
+			methods: {
+				"identity()Ljava/util/function/UnaryOperator;": function () { return identityFn; }
+			}
+		});
+		rt.registerNativeClass("java/util/function/Predicate", {
+			superName: "java/lang/Object",
+			isInterface: true,
+			methods: {
+				"and(Ljava/util/function/Predicate;)Ljava/util/function/Predicate;": function (other) {
+					const self = this;
+					const fn = function (x) {
+						return (rt.invokeInterface(self, "java/util/function/Predicate", "test", "(Ljava/lang/Object;)Z", [x])
+							&& rt.invokeInterface(other, "java/util/function/Predicate", "test", "(Ljava/lang/Object;)Z", [x])) ? 1 : 0;
+					};
+					return { __cls: "java/util/function/Predicate", __interfaces: ["java/util/function/Predicate"], __samMethodMap: { "test(Ljava/lang/Object;)Z": fn, "test": fn } };
+				},
+				"or(Ljava/util/function/Predicate;)Ljava/util/function/Predicate;": function (other) {
+					const self = this;
+					const fn = function (x) {
+						return (rt.invokeInterface(self, "java/util/function/Predicate", "test", "(Ljava/lang/Object;)Z", [x])
+							|| rt.invokeInterface(other, "java/util/function/Predicate", "test", "(Ljava/lang/Object;)Z", [x])) ? 1 : 0;
+					};
+					return { __cls: "java/util/function/Predicate", __interfaces: ["java/util/function/Predicate"], __samMethodMap: { "test(Ljava/lang/Object;)Z": fn, "test": fn } };
+				},
+				"negate()Ljava/util/function/Predicate;": function () {
+					const self = this;
+					const fn = function (x) {
+						return rt.invokeInterface(self, "java/util/function/Predicate", "test", "(Ljava/lang/Object;)Z", [x]) ? 0 : 1;
+					};
+					return { __cls: "java/util/function/Predicate", __interfaces: ["java/util/function/Predicate"], __samMethodMap: { "test(Ljava/lang/Object;)Z": fn, "test": fn } };
+				},
+				"isEqual(Ljava/lang/Object;)Ljava/util/function/Predicate;": function (target) {
+					const fn = function (x) {
+						return rt.invokeStatic("java/util/Objects", "equals", "(Ljava/lang/Object;Ljava/lang/Object;)Z", [target, x]) ? 1 : 0;
+					};
+					return { __cls: "java/util/function/Predicate", __interfaces: ["java/util/function/Predicate"], __samMethodMap: { "test(Ljava/lang/Object;)Z": fn, "test": fn } };
+				}
+			}
+		});
+		rt.registerNativeClass("java/util/function/Consumer", {
+			superName: "java/lang/Object",
+			isInterface: true,
+			methods: {
+				"andThen(Ljava/util/function/Consumer;)Ljava/util/function/Consumer;": function (after) {
+					const self = this;
+					const fn = function (x) {
+						rt.invokeInterface(self, "java/util/function/Consumer", "accept", "(Ljava/lang/Object;)V", [x]);
+						rt.invokeInterface(after, "java/util/function/Consumer", "accept", "(Ljava/lang/Object;)V", [x]);
+					};
+					return { __cls: "java/util/function/Consumer", __interfaces: ["java/util/function/Consumer"], __samMethodMap: { "accept(Ljava/lang/Object;)V": fn, "accept": fn } };
+				}
+			}
+		});
+	}
+
 	function installPostBridgeCompat(rt) {
 		rt.__postBridgeCompatInstalled = true;
 		const prevDefer = rt._deferInvalidate;
@@ -10497,7 +10513,7 @@
 				"boxed()Ljava/util/stream/Stream;": function () {
 					const src = this._nums || this._items || this._arr || [];
 					const arr = rt._newObjectArray("java/lang/Integer", src.length);
-					for (let i = 0; i < src.length; i++) arr[i] = COMPILED_HELPERS.boxInt(src[i]);
+					for (let i = 0; i < src.length; i++) arr[i] = rt._boxInt(src[i]);
 					return rt.invokeStatic("java/util/stream/Stream", "of", "([Ljava/lang/Object;)Ljava/util/stream/Stream;", [arr]);
 				},
 				"mapToObj(Ljava/util/function/IntFunction;)Ljava/util/stream/Stream;": function (fn) {
@@ -10536,7 +10552,7 @@
 					"boxed()Ljava/util/stream/Stream;": function () {
 						const src = this._items || this._arr || [];
 						const arr = rt._newObjectArray("java/lang/Long", src.length);
-						for (let i = 0; i < src.length; i++) arr[i] = COMPILED_HELPERS.boxLong(src[i]);
+						for (let i = 0; i < src.length; i++) arr[i] = rt._boxLong(src[i]);
 						return rt.invokeStatic("java/util/stream/Stream", "of", "([Ljava/lang/Object;)Ljava/util/stream/Stream;", [arr]);
 					},
 					"sum()J": function () { let s = 0n; const src = this._items || this._arr || []; for (let i = 0; i < src.length; i++) s += src[i]; return BigInt.asIntN(64, s); },
@@ -10560,7 +10576,7 @@
 					"boxed()Ljava/util/stream/Stream;": function () {
 						const src = this._items || this._arr || [];
 						const arr = rt._newObjectArray("java/lang/Double", src.length);
-						for (let i = 0; i < src.length; i++) arr[i] = COMPILED_HELPERS.boxDouble(src[i]);
+						for (let i = 0; i < src.length; i++) arr[i] = rt._boxDouble(src[i]);
 						return rt.invokeStatic("java/util/stream/Stream", "of", "([Ljava/lang/Object;)Ljava/util/stream/Stream;", [arr]);
 					},
 					"sum()D": function () { let s = 0; const src = this._items || this._arr || []; for (let i = 0; i < src.length; i++) s += src[i]; return s; },
@@ -10576,7 +10592,7 @@
 		}
 
 		// Ensure Function.identity / Predicate / Consumer combinators survive bridge re-registration
-		installReflectionAndCompatClasses(rt);
+		installFunctionalCombinators(rt);
 
 		// Augment java/util/stream/Collectors with 3-arg and 4-arg toMap + toCollection
 		function makeToMapCollector(kFn, vFn, mergeFn, mapSup) {
@@ -11383,20 +11399,65 @@
 			if (activeICs.length > 0) {
 				for (let i = 0; i < activeICs.length; i++) {
 					const ic = activeICs[i];
-					ic.fn = null;
-					ic.cls = "";
-					ic.c1 = ""; ic.f1 = null;
-					ic.c2 = ""; ic.f2 = null;
-					ic.c3 = ""; ic.f3 = null;
-					ic.isStr = false;
-					ic.sf = null;
-					ic.alloc = null;
-					ic.mode = 0;
-					ic.get = null;
-					ic.set = null;
-					ic.ck = null;
-					if ("ok" in ic) ic.ok = 0;
-					if ("strOk" in ic) ic.strOk = 0;
+					switch (ic.t) {
+						case 1:
+							ic.ck = null;
+							ic.cls = "";
+							ic.isStr = false;
+							ic.fn = null;
+							ic.c1 = ""; ic.f1 = null;
+							ic.c2 = ""; ic.f2 = null;
+							ic.c3 = ""; ic.f3 = null;
+							break;
+						case 2:
+							ic.fn = null;
+							break;
+						case 3:
+							ic.sf = null;
+							ic.fn = null;
+							break;
+						case 4:
+							ic.cls = "";
+							ic.fn = "";
+							ic.mode = 0;
+							ic.get = null;
+							break;
+						case 5:
+							ic.cls = "";
+							ic.fn = "";
+							ic.mode = 0;
+							ic.set = null;
+							break;
+						case 6:
+							ic.alloc = null;
+							break;
+						case 7:
+							ic.cls = "";
+							ic.ok = 0;
+							ic.isStr = false;
+							break;
+						case 8:
+							ic.cls = "";
+							ic.ok = 0;
+							ic.strOk = 0;
+							break;
+						default:
+							if ("fn" in ic) ic.fn = typeof ic.fn === "string" ? "" : null;
+							if ("cls" in ic) ic.cls = "";
+							if ("c1" in ic) { ic.c1 = ""; ic.f1 = null; }
+							if ("c2" in ic) { ic.c2 = ""; ic.f2 = null; }
+							if ("c3" in ic) { ic.c3 = ""; ic.f3 = null; }
+							if ("isStr" in ic) ic.isStr = false;
+							if ("sf" in ic) ic.sf = null;
+							if ("alloc" in ic) ic.alloc = null;
+							if ("mode" in ic) ic.mode = 0;
+							if ("get" in ic) ic.get = null;
+							if ("set" in ic) ic.set = null;
+							if ("ck" in ic) ic.ck = null;
+							if ("ok" in ic) ic.ok = 0;
+							if ("strOk" in ic) ic.strOk = 0;
+							break;
+					}
 					ic._inList = false;
 				}
 				activeICs.length = 0;

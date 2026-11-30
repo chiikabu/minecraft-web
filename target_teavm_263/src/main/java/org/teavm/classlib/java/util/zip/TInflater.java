@@ -60,8 +60,6 @@ public class TInflater {
         return (int) impl.getAdler();
     }
 
-    private native int getAdlerImpl(long handle);
-
     public long getBytesRead() {
         if (impl == null) {
             throw new IllegalStateException();
@@ -84,13 +82,9 @@ public class TInflater {
         return (int) getBytesRead();
     }
 
-    private native long getTotalInImpl(long handle);
-
     public int getTotalOut() {
         return (int) getBytesWritten();
     }
-
-    private native long getTotalOutImpl(long handle);
 
     public int inflate(byte[] buf) throws TDataFormatException {
         return inflate(buf, 0, buf.length);
@@ -174,8 +168,6 @@ public class TInflater {
         inRead = 0;
         impl.init(nowrap);
     }
-
-    private native void resetImpl(long handle);
 
     public void setDictionary(byte[] buf) {
         setDictionary(buf, 0, buf.length);
