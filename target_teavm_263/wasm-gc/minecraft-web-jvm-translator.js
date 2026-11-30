@@ -3415,22 +3415,22 @@
 							bodyLines.push("t0 = S[--sp]; if (t0 == null) throw rt.makeException('java/lang/NullPointerException', 'athrow null'); throw t0;");
 						}
 						break;
-					case 0xC0: { // checkcast with monomorphic IC
+					case 0xC0: { // checkcast with monomorphic IC + string fast path
 						const cRef = cp[insn.idx];
 						if (cRef.name === "java/lang/Object") {
 							break;
 						}
-						const cid = addConst({ tgt: cRef.name, cls: "", ok: 0, _inList: false });
+						const cid = addConst({ tgt: cRef.name, cls: "", ok: 0, isStr: false, _inList: false });
 						if (trackEx) bodyLines.push("epc = " + pc + ";");
 						if (scalarStackMode) {
 							const topVar = "s" + (curSp - 1);
-							bodyLines.push("{ const _ic = C[" + cid + "]; if (" + topVar + " != null && !(" + topVar + ".__cls === _ic.cls && _ic.ok === 1 && !" + topVar + ".__interfaces)) H.icCheckCast(rt, _ic, " + topVar + "); }");
+							bodyLines.push("{ const _ic = C[" + cid + "]; if (" + topVar + " != null && !((typeof " + topVar + " === 'string' && _ic.isStr) || (" + topVar + ".__cls === _ic.cls && _ic.ok === 1 && !" + topVar + ".__interfaces))) H.icCheckCast(rt, _ic, " + topVar + "); }");
 						} else {
-							bodyLines.push("{ const _ic = C[" + cid + "]; t0 = S[sp - 1]; if (t0 != null && !(t0.__cls === _ic.cls && _ic.ok === 1 && !t0.__interfaces)) H.icCheckCast(rt, _ic, t0); }");
+							bodyLines.push("{ const _ic = C[" + cid + "]; t0 = S[sp - 1]; if (t0 != null && !((typeof t0 === 'string' && _ic.isStr) || (t0.__cls === _ic.cls && _ic.ok === 1 && !t0.__interfaces))) H.icCheckCast(rt, _ic, t0); }");
 						}
 						break;
 					}
-					case 0xC1: { // instanceof with monomorphic IC
+					case 0xC1: { // instanceof with monomorphic IC + string fast path
 						const cRef = cp[insn.idx];
 						if (cRef.name === "java/lang/Object") {
 							if (scalarStackMode) {
@@ -3441,13 +3441,13 @@
 							}
 							break;
 						}
-						const cid = addConst({ tgt: cRef.name, cls: "", ok: 0, _inList: false });
+						const cid = addConst({ tgt: cRef.name, cls: "", ok: 0, strOk: 0, _inList: false });
 						if (scalarStackMode) {
 							const oVar = "s" + (--curSp);
 							const dst = "s" + curSp; curSp++; bumpPeak();
-							bodyLines.push("{ const _ic = C[" + cid + "]; t0 = " + oVar + "; " + dst + " = t0 == null ? 0 : (t0.__cls === _ic.cls && _ic.ok !== 0 && !t0.__interfaces ? (_ic.ok > 0 ? 1 : 0) : H.icInstanceOf(rt, _ic, t0)); }");
+							bodyLines.push("{ const _ic = C[" + cid + "]; t0 = " + oVar + "; " + dst + " = t0 == null ? 0 : (typeof t0 === 'string' ? (_ic.strOk !== 0 ? (_ic.strOk > 0 ? 1 : 0) : H.icInstanceOf(rt, _ic, t0)) : (t0.__cls === _ic.cls && _ic.ok !== 0 && !t0.__interfaces ? (_ic.ok > 0 ? 1 : 0) : H.icInstanceOf(rt, _ic, t0))); }");
 						} else {
-							bodyLines.push("{ const _ic = C[" + cid + "]; t0 = S[--sp]; S[sp++] = t0 == null ? 0 : (t0.__cls === _ic.cls && _ic.ok !== 0 && !t0.__interfaces ? (_ic.ok > 0 ? 1 : 0) : H.icInstanceOf(rt, _ic, t0)); }");
+							bodyLines.push("{ const _ic = C[" + cid + "]; t0 = S[--sp]; S[sp++] = t0 == null ? 0 : (typeof t0 === 'string' ? (_ic.strOk !== 0 ? (_ic.strOk > 0 ? 1 : 0) : H.icInstanceOf(rt, _ic, t0)) : (t0.__cls === _ic.cls && _ic.ok !== 0 && !t0.__interfaces ? (_ic.ok > 0 ? 1 : 0) : H.icInstanceOf(rt, _ic, t0))); }");
 						}
 						break;
 					}
@@ -4353,7 +4353,10 @@
 		},
 		icCheckCast(rt, ic, obj) {
 			if (rt.isInstanceOf(obj, ic.tgt) || rt._canCastThroughStub(obj, ic.tgt)) {
-				if (typeof obj === "object" && typeof obj.__cls === "string" && obj.__cls.length > 0 && !obj.__interfaces) {
+				if (typeof obj === "string") {
+					ic.isStr = true;
+					trackIC(rt, ic);
+				} else if (typeof obj === "object" && typeof obj.__cls === "string" && obj.__cls.length > 0 && !obj.__interfaces) {
 					ic.cls = obj.__cls;
 					ic.ok = 1;
 					trackIC(rt, ic);
@@ -4364,7 +4367,10 @@
 		},
 		icInstanceOf(rt, ic, obj) {
 			const res = rt.isInstanceOf(obj, ic.tgt) ? 1 : 0;
-			if (typeof obj === "object" && typeof obj.__cls === "string" && obj.__cls.length > 0 && !obj.__interfaces) {
+			if (typeof obj === "string") {
+				ic.strOk = res ? 1 : -1;
+				trackIC(rt, ic);
+			} else if (typeof obj === "object" && typeof obj.__cls === "string" && obj.__cls.length > 0 && !obj.__interfaces) {
 				ic.cls = obj.__cls;
 				ic.ok = res ? 1 : -1;
 				trackIC(rt, ic);
@@ -11390,6 +11396,7 @@
 					ic.set = null;
 					ic.ck = null;
 					if ("ok" in ic) ic.ok = 0;
+					if ("strOk" in ic) ic.strOk = 0;
 					ic._inList = false;
 				}
 				activeICs.length = 0;
@@ -15125,42 +15132,50 @@
 		// Register all valid .class files lazily; eagerly inflate & parse only mixin classes (or tiny JARs)
 		const parsedClasses = new Map();
 		const eagerAll = (mixinConfigs.length > 0 && needFullMixinScan) || allClassEntries.size <= 32;
-		for (const [internalName, lazySlice] of allClassEntries.entries()) {
-			if (lazySlice.uncompSize < 10) continue;
-			let shouldParseNow = eagerAll || mixinCandidateNames.has(internalName);
-			if (!shouldParseNow && mixinCandidateNames.size > 0) {
-				const dollarIdx = internalName.indexOf("$");
-				if (dollarIdx > 0 && mixinCandidateNames.has(internalName.slice(0, dollarIdx))) {
-					shouldParseNow = true;
-				}
-			}
-			if (!shouldParseNow && mixinPkgPrefixes.length > 0) {
-				for (let p = 0; p < mixinPkgPrefixes.length; p++) {
-					if (internalName.startsWith(mixinPkgPrefixes[p])) {
+		const prevLoadDefer = rt._deferInvalidate;
+		rt._deferInvalidate = true;
+		try {
+			for (const [internalName, lazySlice] of allClassEntries.entries()) {
+				if (lazySlice.uncompSize < 10) continue;
+				let shouldParseNow = eagerAll || mixinCandidateNames.has(internalName);
+				if (!shouldParseNow && mixinCandidateNames.size > 0) {
+					const dollarIdx = internalName.indexOf("$");
+					if (dollarIdx > 0 && mixinCandidateNames.has(internalName.slice(0, dollarIdx))) {
 						shouldParseNow = true;
-						break;
 					}
+				}
+				if (!shouldParseNow && mixinPkgPrefixes.length > 0) {
+					for (let p = 0; p < mixinPkgPrefixes.length; p++) {
+						if (internalName.startsWith(mixinPkgPrefixes[p])) {
+							shouldParseNow = true;
+							break;
+						}
+					}
+				}
+				if (shouldParseNow) {
+					try {
+						const data = materializeLazyBuffer(lazySlice);
+						if (!data || data.length < 10 || data[0] !== 0xCA || data[1] !== 0xFE || data[2] !== 0xBA || data[3] !== 0xBE) {
+							continue;
+						}
+						const parsed = parseClass(data);
+						parsedClasses.set(parsed.name, parsed);
+						rt.defineClass(parsed, true);
+						classesLoaded++;
+					} catch (err) {
+						errors.push("Class parse failed (" + internalName + ".class): " + formatErrorShort(err));
+					}
+				} else {
+					rt._registerLazyClass(internalName, lazySlice, modId);
+					classesLoaded++;
 				}
 			}
-			if (shouldParseNow) {
-				try {
-					const data = materializeLazyBuffer(lazySlice);
-					if (!data || data.length < 10 || data[0] !== 0xCA || data[1] !== 0xFE || data[2] !== 0xBA || data[3] !== 0xBE) {
-						continue;
-					}
-					const parsed = parseClass(data);
-					parsedClasses.set(parsed.name, parsed);
-					rt.defineClass(parsed, true);
-					classesLoaded++;
-				} catch (err) {
-					errors.push("Class parse failed (" + internalName + ".class): " + formatErrorShort(err));
-				}
-			} else {
-				rt._registerLazyClass(internalName, lazySlice, modId);
-				classesLoaded++;
+		} finally {
+			rt._deferInvalidate = prevLoadDefer;
+			if (!prevLoadDefer) {
+				rt._invalidateCaches();
 			}
 		}
-		rt._invalidateCaches();
 
 		// Register mod metadata and custom entrypoints before running entrypoints
 		const selfModInfo = { id: modId, name: modName, version: modVersion, description: modDesc };

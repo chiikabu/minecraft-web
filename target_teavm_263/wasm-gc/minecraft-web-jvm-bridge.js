@@ -1522,8 +1522,20 @@
 			// Roll back any Tier-3 bridged-method weaves, duck interfaces/methods, and @Accessor/@Invoker patches
 			if (ctx._bridgedWeaveRollbacks && ctx._bridgedWeaveRollbacks[mid]) {
 				var rbs = ctx._bridgedWeaveRollbacks[mid];
-				for (var rbi = rbs.length - 1; rbi >= 0; rbi--) {
-					try { rbs[rbi](); } catch (eRb) {}
+				var rtRb = ctx.rt;
+				var prevRbDefer = !!(rtRb && rtRb._deferInvalidate);
+				if (rtRb && typeof rtRb === "object") { rtRb._deferInvalidate = true; }
+				try {
+					for (var rbi = rbs.length - 1; rbi >= 0; rbi--) {
+						try { rbs[rbi](); } catch (eRb) {}
+					}
+				} finally {
+					if (rtRb && typeof rtRb === "object") {
+						rtRb._deferInvalidate = prevRbDefer;
+						if (!prevRbDefer && typeof rtRb._invalidateCaches === "function") {
+							rtRb._invalidateCaches();
+						}
+					}
 				}
 				delete ctx._bridgedWeaveRollbacks[mid];
 			}
@@ -4156,6 +4168,10 @@
 
 		function extractIterableItems(coll) {
 			if (!coll) { return []; }
+			if (coll._backingMap) {
+				var ks = rt.invokeInterface(coll._backingMap, "java/util/Map", "keySet", "()Ljava/util/Set;", []);
+				return extractIterableItems(ks);
+			}
 			if (Array.isArray(coll._items)) { return coll._items.slice(); }
 			if (Array.isArray(coll._arr)) { return coll._arr.slice(); }
 			if (Array.isArray(coll._entries)) { return coll._entries.slice(); }
@@ -5317,8 +5333,106 @@
 			for (var i = 0; i < arr.length; i++) { if (c.add(arr[i])) { changed = true; } }
 			return changed;
 		}, ["addAll", "addAll(Ljava/util/Collection;[Ljava/lang/Object;)Z"]);
+		var setFromMapMethods = {};
+		function sfmKeySet(self) {
+			return rt.invokeInterface(self._backingMap, "java/util/Map", "keySet", "()Ljava/util/Set;", []);
+		}
+		addOverloads(setFromMapMethods, function (e) {
+			var prev = rt.invokeInterface(this._backingMap, "java/util/Map", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", [e, rt._boolTrue || true]);
+			return prev === null || prev === undefined;
+		}, ["add", "add(Ljava/lang/Object;)Z"]);
+		addOverloads(setFromMapMethods, function (e) {
+			return toBool(rt.invokeInterface(this._backingMap, "java/util/Map", "containsKey", "(Ljava/lang/Object;)Z", [e]));
+		}, ["contains", "contains(Ljava/lang/Object;)Z"]);
+		addOverloads(setFromMapMethods, function (e) {
+			var prev = rt.invokeInterface(this._backingMap, "java/util/Map", "remove", "(Ljava/lang/Object;)Ljava/lang/Object;", [e]);
+			return prev !== null && prev !== undefined;
+		}, ["remove", "remove(Ljava/lang/Object;)Z"]);
+		addOverloads(setFromMapMethods, function () {
+			rt.invokeInterface(this._backingMap, "java/util/Map", "clear", "()V", []);
+		}, ["clear", "clear()V"]);
+		addOverloads(setFromMapMethods, function () {
+			return toInt(rt.invokeInterface(this._backingMap, "java/util/Map", "size", "()I", []));
+		}, ["size", "size()I"]);
+		addOverloads(setFromMapMethods, function () {
+			return toBool(rt.invokeInterface(this._backingMap, "java/util/Map", "isEmpty", "()Z", []));
+		}, ["isEmpty", "isEmpty()Z"]);
+		addOverloads(setFromMapMethods, function () {
+			return rt.invokeInterface(sfmKeySet(this), "java/util/Set", "iterator", "()Ljava/util/Iterator;", []);
+		}, ["iterator", "iterator()Ljava/util/Iterator;"]);
+		addOverloads(setFromMapMethods, function (c) {
+			var items = extractIterableItems(c), changed = false;
+			for (var i = 0; i < items.length; i++) {
+				if (setFromMapMethods["add(Ljava/lang/Object;)Z"].call(this, items[i])) { changed = true; }
+			}
+			return changed;
+		}, ["addAll", "addAll(Ljava/util/Collection;)Z"]);
+		addOverloads(setFromMapMethods, function (c) {
+			var items = extractIterableItems(c);
+			for (var i = 0; i < items.length; i++) {
+				if (!setFromMapMethods["contains(Ljava/lang/Object;)Z"].call(this, items[i])) { return false; }
+			}
+			return true;
+		}, ["containsAll", "containsAll(Ljava/util/Collection;)Z"]);
+		addOverloads(setFromMapMethods, function (c) {
+			var items = extractIterableItems(c), changed = false;
+			for (var i = 0; i < items.length; i++) {
+				if (setFromMapMethods["remove(Ljava/lang/Object;)Z"].call(this, items[i])) { changed = true; }
+			}
+			return changed;
+		}, ["removeAll", "removeAll(Ljava/util/Collection;)Z"]);
+		addOverloads(setFromMapMethods, function (c) {
+			var items = extractIterableItems(this), keep = extractIterableItems(c), changed = false;
+			for (var i = 0; i < items.length; i++) {
+				var found = false;
+				for (var j = 0; j < keep.length; j++) {
+					if (javaEquals(rt, items[i], keep[j])) { found = true; break; }
+				}
+				if (!found && setFromMapMethods["remove(Ljava/lang/Object;)Z"].call(this, items[i])) { changed = true; }
+			}
+			return changed;
+		}, ["retainAll", "retainAll(Ljava/util/Collection;)Z"]);
+		addOverloads(setFromMapMethods, function (pred) {
+			var items = extractIterableItems(this), changed = false;
+			for (var i = 0; i < items.length; i++) {
+				if (toBool(invokeJavaCallback(rt, pred, "test", "(Ljava/lang/Object;)Z", [items[i]]))) {
+					if (setFromMapMethods["remove(Ljava/lang/Object;)Z"].call(this, items[i])) { changed = true; }
+				}
+			}
+			return changed;
+		}, ["removeIf", "removeIf(Ljava/util/function/Predicate;)Z"]);
+		addOverloads(setFromMapMethods, function (cons) {
+			var items = extractIterableItems(this);
+			for (var i = 0; i < items.length; i++) {
+				invokeJavaCallback(rt, cons, "accept", "(Ljava/lang/Object;)V", [items[i]]);
+			}
+		}, ["forEach", "forEach(Ljava/util/function/Consumer;)V"]);
+		addOverloads(setFromMapMethods, function () {
+			return ctx.makeObj("java/util/stream/Stream", { _arr: extractIterableItems(this) });
+		}, ["stream", "stream()Ljava/util/stream/Stream;", "parallelStream", "parallelStream()Ljava/util/stream/Stream;"]);
+		setFromMapMethods["toArray"] = function (a) {
+			var ks = sfmKeySet(this);
+			return arguments.length >= 1
+				? rt.invokeInterface(ks, "java/util/Set", "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", [a])
+				: rt.invokeInterface(ks, "java/util/Set", "toArray", "()[Ljava/lang/Object;", []);
+		};
+		setFromMapMethods["toArray()[Ljava/lang/Object;"] = function () { return setFromMapMethods["toArray"].call(this); };
+		setFromMapMethods["toArray([Ljava/lang/Object;)[Ljava/lang/Object;"] = function (a) { return setFromMapMethods["toArray"].call(this, a); };
+		addOverloads(setFromMapMethods, function (o) {
+			if (o === this) { return true; }
+			return toBool(rt.invokeInterface(sfmKeySet(this), "java/util/Set", "equals", "(Ljava/lang/Object;)Z", [o]));
+		}, ["equals", "equals(Ljava/lang/Object;)Z"]);
+		addOverloads(setFromMapMethods, function () {
+			return toInt(rt.invokeInterface(sfmKeySet(this), "java/util/Set", "hashCode", "()I", []));
+		}, ["hashCode", "hashCode()I"]);
+		addOverloads(setFromMapMethods, function () {
+			return javaToString(rt, sfmKeySet(this));
+		}, ["toString", "toString()Ljava/lang/String;"]);
+		ctx.regClass("java/util/Collections$SetFromMap", { superName: "java/util/AbstractSet", interfaces: ["java/util/Set", "java/io/Serializable"], methods: setFromMapMethods });
+
 		addOverloads(colStatics, function (m) {
-			return ctx.makeObj("java/util/HashSet", { _arr: [], _backingMap: m || null });
+			var backing = m || ctx.makeObj("java/util/HashMap", { _entries: [] });
+			return ctx.makeObj("java/util/Collections$SetFromMap", { _backingMap: backing });
 		}, ["newSetFromMap", "newSetFromMap(Ljava/util/Map;)Ljava/util/Set;"]);
 		ctx.regClass("java/util/Collections", { staticMethods: colStatics });
 
@@ -8501,7 +8615,10 @@
 				var n = fns.length;
 				if (n > 0) {
 					var mc = getMinecraftInstance(ctx);
-					for (var i = 0; i < n; i++) { fns[i](mc); }
+					var mids = ctx._tickStartModIds;
+					for (var i = 0; i < n; i++) {
+						try { fns[i](mc); } catch (eTick) { logHookErrorOnce(ctx, "tickStart", (mids && mids[i]) || "", eTick); }
+					}
 				}
 				var wfns = ctx._worldTickStartFns;
 				var wn = wfns.length;
@@ -8510,7 +8627,10 @@
 					if (st && st.inWorld) {
 						var lvl = getLevelInstance(ctx);
 						if (lvl) {
-							for (var j = 0; j < wn; j++) { wfns[j](lvl); }
+							var wmids = ctx._worldTickStartModIds;
+							for (var j = 0; j < wn; j++) {
+								try { wfns[j](lvl); } catch (eWTick) { logHookErrorOnce(ctx, "worldTickStart", (wmids && wmids[j]) || "", eWTick); }
+							}
 						}
 					}
 				}
@@ -8523,7 +8643,10 @@
 				var n = fns.length;
 				if (n > 0) {
 					var mc = getMinecraftInstance(ctx);
-					for (var i = 0; i < n; i++) { fns[i](mc); }
+					var mids = ctx._tickEndModIds;
+					for (var i = 0; i < n; i++) {
+						try { fns[i](mc); } catch (eTick) { logHookErrorOnce(ctx, "tickEnd", (mids && mids[i]) || "", eTick); }
+					}
 				}
 				var wfns = ctx._worldTickEndFns;
 				var wn = wfns.length;
@@ -8532,7 +8655,10 @@
 					if (st && st.inWorld) {
 						var lvl = getLevelInstance(ctx);
 						if (lvl) {
-							for (var j = 0; j < wn; j++) { wfns[j](lvl); }
+							var wmids = ctx._worldTickEndModIds;
+							for (var j = 0; j < wn; j++) {
+								try { wfns[j](lvl); } catch (eWTick) { logHookErrorOnce(ctx, "worldTickEnd", (wmids && wmids[j]) || "", eWTick); }
+							}
 						}
 					}
 				}
@@ -8591,7 +8717,10 @@
 				if (n === 0) { return; }
 				var gg = (ev && ev.guiGraphics) || getGuiGraphicsInstance(ctx);
 				var dt = (ev && ev.deltaTracker) || getDeltaTrackerInstance(ctx, ev && ev.tickDelta);
-				for (var i = 0; i < n; i++) { fns[i](gg, dt); }
+				var mids = ctx._hudRenderModIds;
+				for (var i = 0; i < n; i++) {
+					try { fns[i](gg, dt); } catch (eHud) { logHookErrorOnce(ctx, "hudRender", (mids && mids[i]) || "", eHud); }
+				}
 			});
 		}
 		function registerHudCb(l) {
@@ -10695,11 +10824,11 @@
 			statics: { PROFILES: debugProfilesMap, ENTRIES_BY_ID: debugEntriesById },
 			staticMethods: {
 				register: function (id, entry) {
-					if (id && entry) { rt.invokeVirtual(debugEntriesById, "java/util/Map", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", [id, entry]); }
+					if (id && entry) { rt.invokeInterface(debugEntriesById, "java/util/Map", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", [id, entry]); }
 					return id;
 				},
 				getEntry: function (id) {
-					return id ? rt.invokeVirtual(debugEntriesById, "java/util/Map", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", [id]) : null;
+					return id ? rt.invokeInterface(debugEntriesById, "java/util/Map", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", [id]) : null;
 				}
 			}
 		});
@@ -10826,7 +10955,7 @@
 			interfaces: ["java/lang/Iterable", "java/util/function/Predicate"],
 			statics: planeStatics,
 			methods: {
-				test: function (d) { return !!d && (this._enumName === "VERTICAL" ? (d._y !== 0) : (d._y === 0)); },
+				test: function (d) { return !!d && (this._enumName === "VERTICAL" ? ((d._stepY | 0) !== 0) : ((d._stepY | 0) === 0)); },
 				iterator: function () {
 					var faces = this._enumName === "VERTICAL" ? [dirStatics.UP, dirStatics.DOWN] : [dirStatics.NORTH, dirStatics.EAST, dirStatics.SOUTH, dirStatics.WEST];
 					return ctx.makeObj("java/util/Iterator", { _arr: faces, _idx: 0 });
@@ -11690,12 +11819,12 @@
 				label: function () {
 					var id = this._id;
 					var key = id ? ("key.category." + (id._ns || "minecraft") + "." + (id._path || "misc")) : "key.categories.misc";
-					return makeComponentTranslatable(ctx, key);
+					return compStatics.translatable(key);
 				},
 				"label()Lnet/minecraft/network/chat/Component;": function () {
 					var id = this._id;
 					var key = id ? ("key.category." + (id._ns || "minecraft") + "." + (id._path || "misc")) : "key.categories.misc";
-					return makeComponentTranslatable(ctx, key);
+					return compStatics.translatable(key);
 				},
 				toString: function () { return javaToString(rt, this._id); }
 			},
@@ -17060,20 +17189,27 @@
 			}
 		}
 
-		for (var i = 0; i < candidateNames.length; i++) {
-			var mixinName = candidateNames[i];
-			var clsInfo = classMap[mixinName];
-			if (!clsInfo) { continue; }
-			processSingleMixinClass(mixinName, clsInfo, refmapByMixin[mixinName] || null, pluginByMixin[mixinName] || null, true);
-		}
+		var prevAttachDefer = !!(rt && rt._deferInvalidate);
+		if (rt && typeof rt === "object") { rt._deferInvalidate = true; }
+		try {
+			for (var i = 0; i < candidateNames.length; i++) {
+				var mixinName = candidateNames[i];
+				var clsInfo = classMap[mixinName];
+				if (!clsInfo) { continue; }
+				processSingleMixinClass(mixinName, clsInfo, refmapByMixin[mixinName] || null, pluginByMixin[mixinName] || null, true);
+			}
 
-		// Drain any previously deferred cross-mod mixins whose targets are now loaded
-		if (ctx.deferredMixins && ctx.deferredMixins.length > 0) {
-			drainDeferredMixinsImpl(rt);
-		}
-
-		if (wovenAnyModClass && rt && typeof rt._invalidateCaches === "function") {
-			rt._invalidateCaches();
+			// Drain any previously deferred cross-mod mixins whose targets are now loaded
+			if (ctx.deferredMixins && ctx.deferredMixins.length > 0) {
+				drainDeferredMixinsImpl(rt);
+			}
+		} finally {
+			if (rt && typeof rt === "object") {
+				rt._deferInvalidate = prevAttachDefer;
+				if (!prevAttachDefer && typeof rt._invalidateCaches === "function") {
+					rt._invalidateCaches();
+				}
+			}
 		}
 		if (typeof ctx._replayCustomEntrypointsForMod === "function" && modRecord) {
 			try { ctx._replayCustomEntrypointsForMod(modRecord); } catch (eRep) {}
