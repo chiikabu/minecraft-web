@@ -11688,14 +11688,19 @@
 			},
 
 			registerNativeClass(internalName, def) {
-				const name = String(internalName).replace(/\./g, "/");
+				const rawName = String(internalName);
+				const name = rawName.indexOf(".") >= 0 ? rawName.replace(/\./g, "/") : rawName;
 				const d = def || {};
 				let existing = nativeClasses.get(name);
 				if (existing && !d.replace) {
-					if (d.superName !== undefined) existing.superName = d.superName ? String(d.superName).replace(/\./g, "/") : null;
-					if (d.interfaces) {
+					if (d.superName !== undefined) {
+						const sn = d.superName ? String(d.superName) : null;
+						existing.superName = sn ? (sn.indexOf(".") >= 0 ? sn.replace(/\./g, "/") : sn) : null;
+					}
+					if (d.interfaces && d.interfaces.length) {
 						for (let i = 0; i < d.interfaces.length; i++) {
-							const ifn = String(d.interfaces[i]).replace(/\./g, "/");
+							const rawIf = String(d.interfaces[i]);
+							const ifn = rawIf.indexOf(".") >= 0 ? rawIf.replace(/\./g, "/") : rawIf;
 							if (existing.interfaces.indexOf(ifn) === -1) existing.interfaces.push(ifn);
 						}
 					}
@@ -11709,12 +11714,34 @@
 					if (d.staticFields) copyOwnPropsWithDescriptors(staticFields, d.staticFields);
 					const fields = Object.create(null);
 					if (d.fields) Object.assign(fields, d.fields);
-					const methods = Object.create(null);
-					if (d.methods) Object.assign(methods, d.methods);
+					let methods;
+					if (d._ownMethods && d.methods) {
+						methods = d.methods;
+					} else {
+						methods = Object.create(null);
+						if (d.methods) Object.assign(methods, d.methods);
+					}
+					let superName;
+					if (d.superName === undefined) {
+						superName = name === "java/lang/Object" ? null : "java/lang/Object";
+					} else if (d.superName) {
+						const sn = String(d.superName);
+						superName = sn.indexOf(".") >= 0 ? sn.replace(/\./g, "/") : sn;
+					} else {
+						superName = null;
+					}
+					let ifaces = [];
+					if (d.interfaces && d.interfaces.length) {
+						ifaces = new Array(d.interfaces.length);
+						for (let i = 0; i < d.interfaces.length; i++) {
+							const rawIf = String(d.interfaces[i]);
+							ifaces[i] = rawIf.indexOf(".") >= 0 ? rawIf.replace(/\./g, "/") : rawIf;
+						}
+					}
 					existing = {
 						name,
-						superName: d.superName === undefined ? (name === "java/lang/Object" ? null : "java/lang/Object") : (d.superName ? String(d.superName).replace(/\./g, "/") : null),
-						interfaces: (d.interfaces || []).map(function (x) { return String(x).replace(/\./g, "/"); }),
+						superName,
+						interfaces: ifaces,
 						isInterface: !!d.isInterface,
 						isNative: true,
 						isStub: false,
@@ -11736,13 +11763,13 @@
 					if (existing.staticFields.TRUE) this._boolTrue = existing.staticFields.TRUE;
 					if (existing.staticFields.FALSE) this._boolFalse = existing.staticFields.FALSE;
 				}
-				stubClasses.delete(name);
+				if (stubClasses.size) stubClasses.delete(name);
 				if (Array.isArray(d.aliases)) {
 					for (let i = 0; i < d.aliases.length; i++) {
 						this.registerAlias(d.aliases[i], name);
 					}
 				}
-				invalidateCaches();
+				if (!this._deferInvalidate) invalidateCaches();
 				return existing;
 			},
 
@@ -13793,7 +13820,12 @@
 		for (let i = 0; i < keys.length; i++) {
 			const k = keys[i];
 			const d = Object.getOwnPropertyDescriptor(src, k);
-			if (d) Object.defineProperty(dst, k, d);
+			if (!d) continue;
+			if (!d.get && !d.set && d.writable && d.enumerable && d.configurable) {
+				dst[k] = d.value;
+			} else {
+				Object.defineProperty(dst, k, d);
+			}
 		}
 	}
 

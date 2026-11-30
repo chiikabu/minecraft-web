@@ -210,6 +210,9 @@ def build_wgsl_translator(force=False, wasm_opt=True, optional=False):
                     "--enable-mutable-globals",
                     "--enable-multivalue",
                     "--enable-reference-types",
+                    "--strip-debug",
+                    "--strip-producers",
+                    "--strip-target-features",
                     part, "-o", opt_part,
                 ])
                 os.replace(opt_part, part)

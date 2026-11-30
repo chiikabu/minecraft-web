@@ -120,8 +120,19 @@
 		return !!v;
 	}
 
+	var NOOP_FN = function () {};
+	var RET_THIS = function () { return this; };
+	var RET_NULL = function () { return null; };
+	var RET_TRUE = function () { return 1; };
+	RET_TRUE._jvmBool = true;
+	var RET_FALSE = function () { return 0; };
+	RET_FALSE._jvmBool = true;
+
 	function wrapJvmBoolFn(fn) {
-		return function () { return fn.apply(this, arguments) ? 1 : 0; };
+		if (fn && fn._jvmBool) { return fn; }
+		var wrapped = function () { return fn.apply(this, arguments) ? 1 : 0; };
+		wrapped._jvmBool = true;
+		return wrapped;
 	}
 
 	function unwrapArray(a) {
@@ -1548,8 +1559,8 @@
 
 		ctx.regClass = function (name, spec) {
 			var methods = Object.create(null);
-			var staticMethods = Object.create(null);
-			var boolBareNames = Object.create(null);
+			var staticMethods = spec.staticMethods ? Object.create(null) : null;
+			var boolBareNames = null;
 
 			function collect(src, dst) {
 				if (!src) { return; }
@@ -1557,9 +1568,9 @@
 				for (var i = 0; i < ks.length; i++) {
 					var k = ks[i];
 					var fn = src[k];
-					if (typeof fn === "function" && k.length > 2 && k.slice(-2) === ")Z") {
-						var bare = k.slice(0, k.indexOf("("));
-						boolBareNames[bare] = true;
+					if (typeof fn === "function" && k.length > 2 && k.charCodeAt(k.length - 1) === 90 && k.charCodeAt(k.length - 2) === 41) {
+						if (!boolBareNames) { boolBareNames = Object.create(null); }
+						boolBareNames[k.slice(0, k.indexOf("("))] = true;
 						dst[k] = wrapJvmBoolFn(fn);
 					} else {
 						dst[k] = fn;
@@ -1567,23 +1578,29 @@
 				}
 			}
 			collect(spec.methods, methods);
-			collect(spec.staticMethods, staticMethods);
+			if (staticMethods) {
+				collect(spec.staticMethods, staticMethods);
+			}
 
 			// Also coerce bare-name boolean methods to 1/0 for JVM IFEQ/IFNE compatibility
-			var mKeys = Object.keys(methods);
-			for (var bi = 0; bi < mKeys.length; bi++) {
-				var mk = mKeys[bi];
-				if (mk.indexOf("(") < 0 && boolBareNames[mk] && typeof methods[mk] === "function") {
-					methods[mk] = wrapJvmBoolFn(methods[mk]);
+			if (boolBareNames) {
+				var mKeys = Object.keys(methods);
+				for (var bi = 0; bi < mKeys.length; bi++) {
+					var mk = mKeys[bi];
+					if (mk.indexOf("(") < 0 && boolBareNames[mk] && typeof methods[mk] === "function") {
+						methods[mk] = wrapJvmBoolFn(methods[mk]);
+					}
 				}
 			}
-			var sKeys = Object.keys(staticMethods);
-			for (var si = 0; si < sKeys.length; si++) {
-				var sk = sKeys[si];
-				if (sk.indexOf("(") < 0 && boolBareNames[sk] && typeof staticMethods[sk] === "function") {
-					staticMethods[sk] = wrapJvmBoolFn(staticMethods[sk]);
+			if (staticMethods) {
+				var sKeys = Object.keys(staticMethods);
+				for (var si = 0; si < sKeys.length; si++) {
+					var sk = sKeys[si];
+					if (boolBareNames && sk.indexOf("(") < 0 && boolBareNames[sk] && typeof staticMethods[sk] === "function") {
+						staticMethods[sk] = wrapJvmBoolFn(staticMethods[sk]);
+					}
+					if (!(sk in methods)) { methods[sk] = staticMethods[sk]; }
 				}
-				if (!(sk in methods)) { methods[sk] = staticMethods[sk]; }
 			}
 
 			var superName = spec.superName !== undefined ? spec.superName : (name === "java/lang/Object" ? null : "java/lang/Object");
@@ -1597,7 +1614,8 @@
 				staticFields: staticFieldMap,
 				fields: spec.fields || {},
 				methods: methods,
-				staticMethods: staticMethods,
+				_ownMethods: true,
+				staticMethods: staticMethods || {},
 				ctor: spec.ctor || spec.construct || null,
 				construct: spec.construct || spec.ctor || null
 			};
@@ -1614,10 +1632,21 @@
 				def.statics[fieldName] = value;
 				def.staticFields[fieldName] = value;
 			}
-			if (rt && typeof rt.registerNativeClass === "function") {
-				var patch = {};
-				patch[fieldName] = value;
-				rt.registerNativeClass(className, { staticFields: patch });
+			if (rt) {
+				var existing = rt.nativeClasses && rt.nativeClasses.get(className);
+				if (existing && existing.staticFields) {
+					existing.staticFields[fieldName] = value;
+					if (className === "java/lang/Boolean") {
+						if (fieldName === "TRUE") { rt._boolTrue = value; }
+						else if (fieldName === "FALSE") { rt._boolFalse = value; }
+					}
+					return;
+				}
+				if (typeof rt.registerNativeClass === "function") {
+					var patch = {};
+					patch[fieldName] = value;
+					rt.registerNativeClass(className, { staticFields: patch });
+				}
 			}
 		};
 
@@ -3217,10 +3246,10 @@
 		ctx.regClass("java/io/InputStream", {
 			interfaces: ["java/io/Closeable", "java/lang/AutoCloseable"],
 			methods: {
-				"<init>": function () {}, "<init>()V": function () {},
+				"<init>": NOOP_FN, "<init>()V": NOOP_FN,
 				read: function () { return -1; }, "read()I": function () { return -1; },
 				available: function () { return 0; }, "available()I": function () { return 0; },
-				close: function () {}, "close()V": function () {},
+				close: NOOP_FN, "close()V": NOOP_FN,
 				readAllBytes: function () {
 					var out = [], b;
 					while ((b = this.read()) !== -1) { out.push((b << 24) >> 24); }
@@ -3232,18 +3261,18 @@
 		ctx.regClass("java/io/OutputStream", {
 			interfaces: ["java/io/Closeable", "java/io/Flushable", "java/lang/AutoCloseable"],
 			methods: {
-				"<init>": function () {}, "<init>()V": function () {},
-				write: function () {}, "write(I)V": function () {},
+				"<init>": NOOP_FN, "<init>()V": NOOP_FN,
+				write: NOOP_FN, "write(I)V": NOOP_FN,
 				"write([B)V": function (arr) { var a = unwrapArray(arr) || []; for (var i = 0; i < a.length; i++) { this.write(a[i] & 0xff); } },
 				"write([BII)V": function (arr, off, len) { var a = unwrapArray(arr) || [], o = toInt(off), n = toInt(len); for (var i = 0; i < n && (o + i) < a.length; i++) { this.write(a[o + i] & 0xff); } },
-				flush: function () {}, "flush()V": function () {},
-				close: function () {}, "close()V": function () {}
+				flush: NOOP_FN, "flush()V": NOOP_FN,
+				close: NOOP_FN, "close()V": NOOP_FN
 			}
 		});
 		ctx.regClass("java/io/Reader", {
 			interfaces: ["java/io/Closeable", "java/lang/AutoCloseable"],
 			methods: {
-				"<init>": function () {}, "<init>()V": function () {},
+				"<init>": NOOP_FN, "<init>()V": NOOP_FN,
 				read: function (cbuf, off, len) {
 					var s = this._text != null ? this._text : "";
 					if (this._pos === undefined) { this._pos = 0; }
@@ -3268,7 +3297,7 @@
 				"read([CII)I": function (c, o, l) { return ctx.nativeDefs["java/io/Reader"].methods.read.call(this, c, o, l); },
 				ready: function () { return (this._pos | 0) < (this._text ? this._text.length : 0); },
 				"ready()Z": function () { return (this._pos | 0) < (this._text ? this._text.length : 0); },
-				close: function () {}, "close()V": function () {}
+				close: NOOP_FN, "close()V": NOOP_FN
 			}
 		});
 		ctx.regClass("java/io/Writer", {
@@ -3755,14 +3784,14 @@
 				OVERFLOW: ctx.makeObj("java/nio/file/WatchEvent$Kind", { _name: "OVERFLOW" })
 			}
 		});
-		ctx.regClass("java/nio/file/ClosedWatchServiceException", { superName: "java/lang/IllegalStateException", methods: { "<init>": function () {} } });
+		ctx.regClass("java/nio/file/ClosedWatchServiceException", { superName: "java/lang/IllegalStateException", methods: { "<init>": NOOP_FN } });
 		ctx.regClass("java/nio/file/WatchKey", {
 			isInterface: true,
 			methods: {
 				isValid: function () { return true; },
 				pollEvents: function () { return makeJavaList(ctx, []); },
 				reset: function () { return false; },
-				cancel: function () {},
+				cancel: NOOP_FN,
 				watchable: function () { return this._path || makePathObj("/"); }
 			}
 		});
@@ -3770,8 +3799,8 @@
 			isInterface: true,
 			interfaces: ["java/io/Closeable", "java/lang/AutoCloseable"],
 			methods: {
-				close: function () {},
-				poll: function () { return null; },
+				close: NOOP_FN,
+				poll: RET_NULL,
 				take: function () { throw rt.makeException("java/lang/InterruptedException", "WatchService interrupted"); }
 			}
 		});
@@ -3781,7 +3810,7 @@
 			methods: {
 				iterator: function () { return ctx.makeObj("java/util/Iterator", { _arr: this._arr || [], _idx: 0 }); },
 				"iterator()Ljava/util/Iterator;": function () { return this.iterator(); },
-				close: function () {}
+				close: NOOP_FN
 			}
 		});
 		ctx.regClass("java/nio/file/Path", { isInterface: true, methods: pathMethods, staticMethods: pathStatics });
@@ -5689,8 +5718,8 @@
 		ctx.regClass("java/nio/file/FileSystem", {
 			methods: {
 				getSeparator: function () { return "/"; }, "getSeparator()Ljava/lang/String;": function () { return "/"; },
-				isOpen: function () { return true; }, "isOpen()Z": function () { return true; },
-				isReadOnly: function () { return false; }, "isReadOnly()Z": function () { return false; },
+				isOpen: function () { return true; }, "isOpen()Z": RET_TRUE,
+				isReadOnly: function () { return false; }, "isReadOnly()Z": RET_FALSE,
 				getPath: function (first, more) {
 					var p = toJsStr(first || "/");
 					var arr = unwrapArray(more);
@@ -5700,7 +5729,7 @@
 				"getPath(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;": function (f, m) { return this.getPath(f, m); },
 				newWatchService: function () { return ctx.makeObj("java/nio/file/WatchService", {}); },
 				"newWatchService()Ljava/nio/file/WatchService;": function () { return ctx.makeObj("java/nio/file/WatchService", {}); },
-				close: function () {}, "close()V": function () {}
+				close: NOOP_FN, "close()V": NOOP_FN
 			}
 		});
 		var defaultFs = ctx.makeObj("java/nio/file/FileSystem", {});
@@ -5776,7 +5805,7 @@
 				toNanos: function (d) { return makeLong(ctx, Math.trunc(toNum(d) * (this._ms || 1) * 1e6)); },
 				toMicros: function (d) { return makeLong(ctx, Math.trunc(toNum(d) * (this._ms || 1) * 1e3)); },
 				convert: function (d, u) { return makeLong(ctx, Math.trunc(toNum(d) * ((u && u._ms) || 1) / (this._ms || 1))); },
-				sleep: function () {}
+				sleep: NOOP_FN
 			},
 			staticMethods: {
 				values: function () { return makeObjectArray(rt, "Ljava/util/concurrent/TimeUnit;", tuList); },
@@ -5810,7 +5839,7 @@
 			thenComposeAsync: function (fn) { return cfMethods.thenCompose.call(this, fn); },
 			thenCombine: function (other, fn) { var v = fn ? invokeJavaCallback(rt, fn, "apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", [this._val, other && other._val]) : null; return ctx.makeObj("java/util/concurrent/CompletableFuture", { _val: v, _done: true }); },
 			whenComplete: function (fn) { if (fn) { invokeJavaCallback(rt, fn, "accept", "(Ljava/lang/Object;Ljava/lang/Object;)V", [this._val, this._err || null]); } return this; },
-			exceptionally: function () { return this; },
+			exceptionally: RET_THIS,
 			handle: function (fn) { var v = fn ? invokeJavaCallback(rt, fn, "apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", [this._val, this._err || null]) : null; return ctx.makeObj("java/util/concurrent/CompletableFuture", { _val: v, _done: true }); }
 		};
 		ctx.regClass("java/util/concurrent/Future", { isInterface: true, methods: { get: cfMethods.get, isDone: cfMethods.isDone, isCancelled: cfMethods.isCancelled, cancel: cfMethods.cancel } });
@@ -5868,7 +5897,7 @@
 		};
 		ctx.regClass("java/util/concurrent/ExecutorService", { isInterface: true, interfaces: ["java/util/concurrent/Executor"], methods: execMethods });
 		ctx.regClass("java/util/concurrent/ScheduledExecutorService", { isInterface: true, interfaces: ["java/util/concurrent/ExecutorService", "java/util/concurrent/Executor"], methods: execMethods });
-		ctx.regClass("java/util/concurrent/ThreadPoolExecutor", { interfaces: ["java/util/concurrent/ExecutorService", "java/util/concurrent/Executor"], methods: Object.assign({ "<init>": function () {} }, execMethods) });
+		ctx.regClass("java/util/concurrent/ThreadPoolExecutor", { interfaces: ["java/util/concurrent/ExecutorService", "java/util/concurrent/Executor"], methods: Object.assign({ "<init>": NOOP_FN }, execMethods) });
 		ctx.regClass("java/util/concurrent/Executors", {
 			staticMethods: {
 				newSingleThreadExecutor: function () { return ctx.makeObj("java/util/concurrent/ThreadPoolExecutor", {}); },
@@ -6200,9 +6229,9 @@
 			"isJsonPrimitive()Z": function () { return getClassNameOf(this) === "com/google/gson/JsonPrimitive"; },
 			isJsonNull: function () { return getClassNameOf(this) === "com/google/gson/JsonNull"; },
 			"isJsonNull()Z": function () { return getClassNameOf(this) === "com/google/gson/JsonNull"; },
-			getAsJsonObject: function () { return this; }, "getAsJsonObject()Lcom/google/gson/JsonObject;": function () { return this; },
-			getAsJsonArray: function () { return this; }, "getAsJsonArray()Lcom/google/gson/JsonArray;": function () { return this; },
-			getAsJsonPrimitive: function () { return this; }, "getAsJsonPrimitive()Lcom/google/gson/JsonPrimitive;": function () { return this; },
+			getAsJsonObject: RET_THIS, "getAsJsonObject()Lcom/google/gson/JsonObject;": RET_THIS,
+			getAsJsonArray: RET_THIS, "getAsJsonArray()Lcom/google/gson/JsonArray;": RET_THIS,
+			getAsJsonPrimitive: RET_THIS, "getAsJsonPrimitive()Lcom/google/gson/JsonPrimitive;": RET_THIS,
 			getAsString: function () { return String(this._val != null ? this._val : ""); }, "getAsString()Ljava/lang/String;": function () { return String(this._val != null ? this._val : ""); },
 			getAsInt: function () { return toInt(this._val); }, "getAsInt()I": function () { return toInt(this._val); },
 			getAsLong: function () { return makeLong(ctx, this._val); }, "getAsLong()J": function () { return makeLong(ctx, this._val); },
@@ -6433,7 +6462,7 @@
 				"<init>(Ljava/io/Writer;)V": function (w) { this._writer = w; this._indent = ""; },
 				setIndent: function (s) { this._indent = toJsStr(s || ""); },
 				"setIndent(Ljava/lang/String;)V": function (s) { this._indent = toJsStr(s || ""); },
-				setLenient: function () {}, setSerializeNulls: function () {}, setHtmlSafe: function () {},
+				setLenient: NOOP_FN, setSerializeNulls: NOOP_FN, setHtmlSafe: NOOP_FN,
 				flush: function () { if (this._writer && typeof this._writer.flush === "function") { this._writer.flush(); } },
 				close: function () { if (this._writer && typeof this._writer.close === "function") { this._writer.close(); } }
 			}
@@ -6443,20 +6472,20 @@
 			methods: {
 				"<init>": function (r) { this._reader = r; },
 				"<init>(Ljava/io/Reader;)V": function (r) { this._reader = r; },
-				setLenient: function () {},
+				setLenient: NOOP_FN,
 				close: function () { if (this._reader && typeof this._reader.close === "function") { this._reader.close(); } }
 			}
 		});
 		ctx.regClass("com/google/gson/TypeAdapter", {
 			methods: {
-				"<init>": function () {},
-				nullSafe: function () { return this; },
+				"<init>": NOOP_FN,
+				nullSafe: RET_THIS,
 				toJson: function (v) { return JSON.stringify(javaObjToJsData(v, false, [])); },
 				toJsonTree: function (v) { return jsToJsonElement(javaObjToJsData(v, false, [])); },
-				fromJson: function () { return null; },
-				fromJsonTree: function () { return null; },
-				write: function () {},
-				read: function () { return null; }
+				fromJson: RET_NULL,
+				fromJsonTree: RET_NULL,
+				write: NOOP_FN,
+				read: RET_NULL
 			}
 		});
 		ctx.regClass("com/google/gson/TypeAdapterFactory", { isInterface: true });
@@ -6669,9 +6698,9 @@
 		});
 		ctx.regClass("com/google/common/collect/MapMaker", {
 			methods: {
-				"<init>": function () {},
-				weakKeys: function () { return this; }, weakValues: function () { return this; },
-				concurrencyLevel: function () { return this; }, initialCapacity: function () { return this; },
+				"<init>": NOOP_FN,
+				weakKeys: RET_THIS, weakValues: RET_THIS,
+				concurrencyLevel: RET_THIS, initialCapacity: RET_THIS,
 				makeMap: function () { return ctx.makeObj("java/util/concurrent/ConcurrentHashMap", { _entries: [] }); }
 			}
 		});
@@ -6985,7 +7014,7 @@
 		ctx.regClass("org/apache/commons/io/FileUtils", { staticMethods: fileUtilsStatics });
 
 		var callableRefMethods = {
-			"<init>": function () {},
+			"<init>": NOOP_FN,
 			getName: function () { return this.name || this._name || ""; },
 			getSignature: function () { return this.signature || ""; },
 			getOwner: function () { return this.owner || null; },
@@ -7086,15 +7115,15 @@
 		});
 		ctx.regClass("kotlin/jvm/internal/Intrinsics", {
 			staticMethods: {
-				checkNotNullParameter: function () {},
-				checkNotNullExpressionValue: function () {},
-				checkNotNull: function () {},
-				checkExpressionValueIsNotNull: function () {},
+				checkNotNullParameter: NOOP_FN,
+				checkNotNullExpressionValue: NOOP_FN,
+				checkNotNull: NOOP_FN,
+				checkExpressionValueIsNotNull: NOOP_FN,
 				areEqual: function (a, b) { return javaEquals(rt, a, b); },
 				"areEqual(Ljava/lang/Object;Ljava/lang/Object;)Z": function (a, b) { return javaEquals(rt, a, b); },
 				compare: function (a, b) { var x = toNum(a), y = toNum(b); return x < y ? -1 : (x > y ? 1 : 0); },
 				stringPlus: function (a, b) { return toJsStr(a) + javaToString(rt, b); },
-				throwUninitializedPropertyAccessException: function () {}
+				throwUninitializedPropertyAccessException: NOOP_FN
 			}
 		});
 		ctx.regClass("kotlin/Lazy", {
@@ -7162,7 +7191,7 @@
 		ctx.regClass("com/google/common/base/Preconditions", {
 			staticMethods: {
 				checkNotNull: function (ref) { return ref; },
-				checkArgument: function () {}, checkState: function () {},
+				checkArgument: NOOP_FN, checkState: NOOP_FN,
 				checkElementIndex: function (i) { return toInt(i); }, checkPositionIndex: function (i) { return toInt(i); }
 			}
 		});
@@ -7171,7 +7200,7 @@
 				notNull: function (obj) { return obj; },
 				notBlank: function (s) { return s; },
 				notEmpty: function (c) { return c; },
-				isTrue: function () {}, inclusiveBetween: function () {}, finite: function () {}
+				isTrue: NOOP_FN, inclusiveBetween: NOOP_FN, finite: NOOP_FN
 			}
 		});
 		ctx.regClass("org/apache/commons/lang3/BooleanUtils", {
@@ -7225,7 +7254,7 @@
 				format: function (n) { return String(toNum(n)); },
 				"format(D)Ljava/lang/String;": function (n) { return String(toNum(n)); },
 				"format(J)Ljava/lang/String;": function (n) { return String(n); },
-				setMaximumFractionDigits: function () {}, setMinimumFractionDigits: function () {}, setGroupingUsed: function () {}
+				setMaximumFractionDigits: NOOP_FN, setMinimumFractionDigits: NOOP_FN, setGroupingUsed: NOOP_FN
 			},
 			staticMethods: {
 				getInstance: function () { return ctx.makeObj("java/text/NumberFormat", {}); },
@@ -7342,7 +7371,7 @@
 			info: function (m) { console.info ? console.info("[jul:" + (this._logName || "mod") + "] " + toJsStr(m)) : console.log(toJsStr(m)); },
 			warning: function (m) { console.warn("[jul:" + (this._logName || "mod") + "] " + toJsStr(m)); },
 			severe: function (m) { console.error("[jul:" + (this._logName || "mod") + "] " + toJsStr(m)); },
-			fine: function () {}, finer: function () {}, finest: function () {}, config: function () {},
+			fine: NOOP_FN, finer: NOOP_FN, finest: NOOP_FN, config: NOOP_FN,
 			log: function (lvl, msg) {
 				var ln = lvl && lvl._name ? lvl._name : "INFO";
 				var txt = "[jul:" + (this._logName || "mod") + "] " + toJsStr(msg || "");
@@ -7414,8 +7443,8 @@
 			isInterface: true,
 			methods: {
 				getType: function () { return this._type || cvTypeStatics.NULL; },
-				getAsObject: function () { return this; },
-				getAsArray: function () { return this; },
+				getAsObject: RET_THIS,
+				getAsArray: RET_THIS,
 				getAsString: function () { return this._str != null ? String(this._str) : ""; },
 				getAsNumber: function () { return ctx.nativeDefs["java/lang/Double"].staticMethods.valueOf(this._num || 0); },
 				getAsBoolean: function () { return !!this._bool; }
@@ -7428,7 +7457,7 @@
 			methods: {
 				size: function () { return 0; },
 				containsKey: function () { return false; },
-				get: function () { return null; },
+				get: RET_NULL,
 				iterator: function () { return ctx.makeObj("java/util/ArrayList", { _arr: [] }).iterator(); }
 			}
 		});
@@ -7511,8 +7540,8 @@
 				getDependencies: function () { return ctx.makeObj("java/util/ArrayList", { _arr: [] }); },
 				getIconPath: function () { return ctx.nativeDefs["java/util/Optional"].staticMethods.empty(); },
 				containsCustomValue: function () { return false; },
-				"containsCustomValue(Ljava/lang/String;)Z": function () { return false; },
-				getCustomValue: function () { return null; },
+				"containsCustomValue(Ljava/lang/String;)Z": RET_FALSE,
+				getCustomValue: RET_NULL,
 				getCustomValues: function () { return ctx.makeObj("java/util/HashMap", { _entries: [] }); }
 			}
 		});
@@ -7777,7 +7806,7 @@
 			getEnvironmentType: function () { return envStatics.CLIENT; },
 			"getEnvironmentType()Lnet/fabricmc/api/EnvType;": function () { return envStatics.CLIENT; },
 			isDevelopmentEnvironment: function () { return false; },
-			"isDevelopmentEnvironment()Z": function () { return false; },
+			"isDevelopmentEnvironment()Z": RET_FALSE,
 			getObjectShare: function () {
 				if (!ctx.fabricObjectShare) { ctx.fabricObjectShare = ctx.makeObj("java/util/HashMap", { _entries: [] }); }
 				return ctx.fabricObjectShare;
@@ -8310,7 +8339,7 @@
 		ctx._customRegistries = ctx._customRegistries || Object.create(null);
 		ctx.regClass("net/fabricmc/fabric/api/event/registry/FabricRegistryBuilder", {
 			methods: {
-				attribute: function () { return this; },
+				attribute: RET_THIS,
 				buildAndRegister: function () {
 					var rk = this._key;
 					var keyStr = rk && rk._id ? javaToString(rt, rk._id) : String(rk || "custom");
@@ -8332,32 +8361,32 @@
 				from: function (reg) { return ctx.makeObj("net/fabricmc/fabric/api/event/registry/FabricRegistryBuilder", { _reg: reg }); }
 			}
 		});
-		ctx.regClass("net/fabricmc/fabric/api/registry/StrippableBlockRegistry", { staticMethods: { register: function () {} } });
+		ctx.regClass("net/fabricmc/fabric/api/registry/StrippableBlockRegistry", { staticMethods: { register: NOOP_FN } });
 		ctx.regClass("net/fabricmc/fabric/api/registry/CompostingChanceRegistry", {
 			isInterface: true,
 			statics: { INSTANCE: null },
-			methods: { add: function () {}, remove: function () {}, get: function () { return 0; }, clear: function () {} }
+			methods: { add: NOOP_FN, remove: NOOP_FN, get: function () { return 0; }, clear: NOOP_FN }
 		});
 		ctx.setStaticField("net/fabricmc/fabric/api/registry/CompostingChanceRegistry", "INSTANCE", ctx.makeObj("net/fabricmc/fabric/api/registry/CompostingChanceRegistry", {}));
 		ctx.regClass("net/fabricmc/fabric/api/registry/FlammableBlockRegistry", {
 			isInterface: true,
-			methods: { add: function () {}, remove: function () {}, clear: function () {} },
+			methods: { add: NOOP_FN, remove: NOOP_FN, clear: NOOP_FN },
 			staticMethods: { getDefaultInstance: function () { return ctx.makeObj("net/fabricmc/fabric/api/registry/FlammableBlockRegistry", {}); } }
 		});
 		ctx.regClass("net/fabricmc/fabric/api/registry/FuelRegistry", {
 			isInterface: true,
 			statics: { INSTANCE: null },
-			methods: { add: function () {}, remove: function () {}, get: function () { return null; } }
+			methods: { add: NOOP_FN, remove: NOOP_FN, get: RET_NULL }
 		});
 		ctx.setStaticField("net/fabricmc/fabric/api/registry/FuelRegistry", "INSTANCE", ctx.makeObj("net/fabricmc/fabric/api/registry/FuelRegistry", {}));
 		ctx.regClass("net/fabricmc/fabric/api/registry/FuelRegistryEvents", { statics: { BUILD: noopFabricEv, EXCLUSIONS: noopFabricEv } });
-		ctx.regClass("net/fabricmc/fabric/api/registry/OxidizableBlocksRegistry", { staticMethods: { registerOxidizableBlockPair: function () {}, registerWaxableBlockPair: function () {} } });
-		ctx.regClass("net/fabricmc/fabric/api/registry/TillableBlockRegistry", { staticMethods: { register: function () {} } });
+		ctx.regClass("net/fabricmc/fabric/api/registry/OxidizableBlocksRegistry", { staticMethods: { registerOxidizableBlockPair: NOOP_FN, registerWaxableBlockPair: NOOP_FN } });
+		ctx.regClass("net/fabricmc/fabric/api/registry/TillableBlockRegistry", { staticMethods: { register: NOOP_FN } });
 		ctx.regClass("net/fabricmc/fabric/api/registry/FabricBrewingRecipeRegistryBuilder", { statics: { BUILD: noopFabricEv } });
-		ctx.regClass("net/fabricmc/fabric/api/registry/VillagerInteractionRegistries", { staticMethods: { registerCollectable: function () {}, registerCompostable: function () {}, registerFood: function () {} } });
-		ctx.regClass("net/fabricmc/fabric/api/registry/LandPathNodeTypesRegistry", { staticMethods: { register: function () {}, registerDynamic: function () {} } });
+		ctx.regClass("net/fabricmc/fabric/api/registry/VillagerInteractionRegistries", { staticMethods: { registerCollectable: NOOP_FN, registerCompostable: NOOP_FN, registerFood: NOOP_FN } });
+		ctx.regClass("net/fabricmc/fabric/api/registry/LandPathNodeTypesRegistry", { staticMethods: { register: NOOP_FN, registerDynamic: NOOP_FN } });
 		ctx.regClass("net/fabricmc/fabric/api/itemgroup/v1/FabricItemGroupEntries", {
-			methods: { accept: function () {}, addAfter: function () {}, addBefore: function () {}, prepend: function () {} }
+			methods: { accept: NOOP_FN, addAfter: NOOP_FN, addBefore: NOOP_FN, prepend: NOOP_FN }
 		});
 		ctx.regClass("net/fabricmc/fabric/api/itemgroup/v1/ItemGroupEvents", {
 			statics: { MODIFY_ENTRIES_ALL: noopFabricEv },
@@ -8382,16 +8411,16 @@
 			ctx.setStaticField("net/fabricmc/fabric/api/biome/v1/ModificationPhase", modPhaseNames[mpi], mpo);
 		}
 		ctx.regClass("net/fabricmc/fabric/api/biome/v1/BiomeModification", {
-			methods: { add: function () { return this; } }
+			methods: { add: RET_THIS }
 		});
 		var biomeModObj = ctx.makeObj("net/fabricmc/fabric/api/biome/v1/BiomeModification", {});
 		ctx.regClass("net/fabricmc/fabric/api/biome/v1/BiomeModifications", {
 			staticMethods: {
 				create: function () { return biomeModObj; },
-				addFeature: function () {}, addCarver: function () {}, addSpawn: function () {}
+				addFeature: NOOP_FN, addCarver: NOOP_FN, addSpawn: NOOP_FN
 			}
 		});
-		var dummyPred = { __cls: "java/util/function/Predicate", __interfaces: ["java/util/function/Predicate"], test: function () { return 1; }, "test(Ljava/lang/Object;)Z": function () { return 1; } };
+		var dummyPred = { __cls: "java/util/function/Predicate", __interfaces: ["java/util/function/Predicate"], test: function () { return 1; }, "test(Ljava/lang/Object;)Z": RET_TRUE };
 		ctx.regClass("net/fabricmc/fabric/api/biome/v1/BiomeSelectors", {
 			staticMethods: {
 				all: function () { return dummyPred; }, foundInOverworld: function () { return dummyPred; },
@@ -8426,10 +8455,10 @@
 			}
 		});
 		var apiLookupMethods = {
-			find: function () { return null; },
-			registerForBlocks: function () {}, registerForBlockEntity: function () {}, registerForBlockEntities: function () {},
-			registerSelf: function () {}, registerFallback: function () {},
-			registerForItems: function () {}, registerForEntities: function () {}, registerForEntity: function () {},
+			find: RET_NULL,
+			registerForBlocks: NOOP_FN, registerForBlockEntity: NOOP_FN, registerForBlockEntities: NOOP_FN,
+			registerSelf: NOOP_FN, registerFallback: NOOP_FN,
+			registerForItems: NOOP_FN, registerForEntities: NOOP_FN, registerForEntity: NOOP_FN,
 			getId: function () { return this._id || null; }
 		};
 		ctx.regClass("net/fabricmc/fabric/api/lookup/v1/block/BlockApiLookup", {
@@ -8463,18 +8492,18 @@
 			ctx.regClass(dynFabricEventClasses[dfi], {});
 			ctx.setDynamicStaticFields(dynFabricEventClasses[dfi], function () { return noopFabricEv; });
 		}
-		ctx.regClass("net/fabricmc/fabric/api/client/rendering/v1/EntityRendererRegistry", { staticMethods: { register: function () {} } });
-		ctx.regClass("net/fabricmc/fabric/api/client/rendering/v1/EntityModelLayerRegistry", { staticMethods: { registerModelLayer: function () {} } });
-		ctx.regClass("net/fabricmc/fabric/api/client/rendering/v1/BlockEntityRendererRegistry", { staticMethods: { register: function () {} } });
+		ctx.regClass("net/fabricmc/fabric/api/client/rendering/v1/EntityRendererRegistry", { staticMethods: { register: NOOP_FN } });
+		ctx.regClass("net/fabricmc/fabric/api/client/rendering/v1/EntityModelLayerRegistry", { staticMethods: { registerModelLayer: NOOP_FN } });
+		ctx.regClass("net/fabricmc/fabric/api/client/rendering/v1/BlockEntityRendererRegistry", { staticMethods: { register: NOOP_FN } });
 		ctx.regClass("net/fabricmc/fabric/api/client/rendering/v1/LivingEntityFeatureRendererRegistrationCallback", { isInterface: true, statics: { EVENT: noopFabricEv } });
 		ctx.regClass("net/fabricmc/fabric/api/client/rendering/v1/TooltipComponentCallback", { isInterface: true, statics: { EVENT: noopFabricEv } });
-		ctx.regClass("net/fabricmc/fabric/api/client/rendering/v1/DimensionRenderingRegistry", { staticMethods: { registerSkyRenderer: function () {}, registerCloudRenderer: function () {}, registerWeatherRenderer: function () {}, registerDimensionEffects: function () {} } });
-		ctx.regClass("net/fabricmc/fabric/api/client/rendering/v1/BuiltinItemRendererRegistry", { isInterface: true, statics: { INSTANCE: null }, methods: { register: function () {}, get: function () { return null; } } });
+		ctx.regClass("net/fabricmc/fabric/api/client/rendering/v1/DimensionRenderingRegistry", { staticMethods: { registerSkyRenderer: NOOP_FN, registerCloudRenderer: NOOP_FN, registerWeatherRenderer: NOOP_FN, registerDimensionEffects: NOOP_FN } });
+		ctx.regClass("net/fabricmc/fabric/api/client/rendering/v1/BuiltinItemRendererRegistry", { isInterface: true, statics: { INSTANCE: null }, methods: { register: NOOP_FN, get: RET_NULL } });
 		ctx.setStaticField("net/fabricmc/fabric/api/client/rendering/v1/BuiltinItemRendererRegistry", "INSTANCE", ctx.makeObj("net/fabricmc/fabric/api/client/rendering/v1/BuiltinItemRendererRegistry", {}));
 		ctx.regClass("net/fabricmc/fabric/api/client/rendering/v1/ColorProviderRegistry", {
 			isInterface: true,
 			statics: { BLOCK: null, ITEM: null },
-			methods: { register: function () {}, get: function () { return null; } }
+			methods: { register: NOOP_FN, get: RET_NULL }
 		});
 		var colorProvObj = ctx.makeObj("net/fabricmc/fabric/api/client/rendering/v1/ColorProviderRegistry", {});
 		ctx.setStaticField("net/fabricmc/fabric/api/client/rendering/v1/ColorProviderRegistry", "BLOCK", colorProvObj);
@@ -8482,44 +8511,44 @@
 		ctx.regClass("net/fabricmc/fabric/api/blockrenderlayer/v1/BlockRenderLayerMap", {
 			isInterface: true,
 			statics: { INSTANCE: null },
-			methods: { putBlock: function () {}, putBlocks: function () {}, putFluid: function () {}, putFluids: function () {} }
+			methods: { putBlock: NOOP_FN, putBlocks: NOOP_FN, putFluid: NOOP_FN, putFluids: NOOP_FN }
 		});
 		var blockLayerMapObj = ctx.makeObj("net/fabricmc/fabric/api/blockrenderlayer/v1/BlockRenderLayerMap", {});
 		ctx.setStaticField("net/fabricmc/fabric/api/blockrenderlayer/v1/BlockRenderLayerMap", "INSTANCE", blockLayerMapObj);
 		ctx.regClass("net/fabricmc/fabric/api/client/rendering/v1/BlockRenderLayerMap", {
-			staticMethods: { putBlock: function () {}, putBlocks: function () {}, putFluid: function () {}, putFluids: function () {} }
+			staticMethods: { putBlock: NOOP_FN, putBlocks: NOOP_FN, putFluid: NOOP_FN, putFluids: NOOP_FN }
 		});
 		ctx.regClass("net/fabricmc/fabric/api/client/render/fluid/v1/FluidRenderingRegistry", {
-			staticMethods: { register: function () {}, get: function () { return null; } }
+			staticMethods: { register: NOOP_FN, get: RET_NULL }
 		});
 		ctx.regClass("net/fabricmc/fabric/api/recipe/v1/sync/RecipeSynchronization", {
-			staticMethods: { synchronizeRecipeSerializer: function () {} }
+			staticMethods: { synchronizeRecipeSerializer: NOOP_FN }
 		});
 		var pfrObj = null;
 		ctx.regClass("net/fabricmc/fabric/api/client/particle/v1/ParticleFactoryRegistry", {
 			isInterface: true,
-			methods: { register: function () {} },
+			methods: { register: NOOP_FN },
 			staticMethods: { getInstance: function () { return pfrObj; } }
 		});
 		pfrObj = ctx.makeObj("net/fabricmc/fabric/api/client/particle/v1/ParticleFactoryRegistry", {});
 		ctx.regClass("net/fabricmc/fabric/api/object/builder/v1/block/entity/FabricBlockEntityTypeBuilder", {
 			methods: {
-				addBlock: function () { return this; }, addBlocks: function () { return this; },
+				addBlock: RET_THIS, addBlocks: RET_THIS,
 				build: function () { return ctx.makeObj("net/minecraft/world/level/block/entity/BlockEntityType", {}); }
 			},
 			staticMethods: { create: function () { return ctx.makeObj("net/fabricmc/fabric/api/object/builder/v1/block/entity/FabricBlockEntityTypeBuilder", {}); } }
 		});
-		ctx.regClass("net/fabricmc/fabric/api/object/builder/v1/entity/FabricDefaultAttributeRegistry", { staticMethods: { register: function () {} } });
+		ctx.regClass("net/fabricmc/fabric/api/object/builder/v1/entity/FabricDefaultAttributeRegistry", { staticMethods: { register: NOOP_FN } });
 		ctx.regClass("net/minecraft/world/inventory/MenuType", {
 			methods: { "<init>": function (s, f) { this._supplier = s; this._features = f; } }
 		});
 		ctx.regClass("net/fabricmc/fabric/api/screenhandler/v1/ExtendedScreenHandlerType", {
 			superName: "net/minecraft/world/inventory/MenuType",
-			methods: { "<init>": function () {} }
+			methods: { "<init>": NOOP_FN }
 		});
 		ctx.regClass("net/fabricmc/fabric/api/menu/v1/ExtendedMenuType", {
 			superName: "net/minecraft/world/inventory/MenuType",
-			methods: { "<init>": function () {} }
+			methods: { "<init>": NOOP_FN }
 		});
 
 		var ptrPlayC2S = null, ptrPlayS2C = null, ptrCfgC2S = null, ptrCfgS2C = null;
@@ -8619,11 +8648,11 @@
 		});
 		var netPlayStatics = {
 			registerGlobalReceiver: function () { return true; },
-			unregisterGlobalReceiver: function () { return null; },
+			unregisterGlobalReceiver: RET_NULL,
 			registerReceiver: function () { return true; },
-			unregisterReceiver: function () { return null; },
+			unregisterReceiver: RET_NULL,
 			canSend: function () { return false; },
-			send: function () {},
+			send: NOOP_FN,
 			getGlobalReceivers: function () { return ctx.makeObj("java/util/HashSet", { _arr: [] }); },
 			getSendable: function () { return ctx.makeObj("java/util/HashSet", { _arr: [] }); }
 		};
@@ -8647,7 +8676,7 @@
 		});
 		ctx.regClass("net/fabricmc/fabric/api/resource/ResourceManagerHelper", {
 			isInterface: true,
-			methods: { registerReloadListener: function () {} },
+			methods: { registerReloadListener: NOOP_FN },
 			staticMethods: {
 				get: function () { return ctx.makeObj("net/fabricmc/fabric/api/resource/ResourceManagerHelper", {}); },
 				registerBuiltinResourcePack: function () { return true; }
@@ -8655,7 +8684,7 @@
 		});
 		ctx.regClass("net/fabricmc/fabric/api/resource/v1/ResourceLoader", {
 			isInterface: true,
-			methods: { registerReloader: function () {}, addReloaderOrdering: function () {} },
+			methods: { registerReloader: NOOP_FN, addReloaderOrdering: NOOP_FN },
 			staticMethods: {
 				get: function () { return ctx.makeObj("net/fabricmc/fabric/api/resource/v1/ResourceLoader", {}); },
 				registerBuiltinPack: function () { return true; }
@@ -8872,8 +8901,8 @@
 			requires: function (pred) { this._requires = pred; return this; },
 			"requires(Ljava/util/function/Predicate;)Lcom/mojang/brigadier/builder/ArgumentBuilder;": function (p) { this._requires = p; return this; },
 			redirect: function (target) { this._redirect = target; return this; },
-			suggests: function () { return this; },
-			build: function () { return this; }
+			suggests: RET_THIS,
+			build: RET_THIS
 		};
 		ctx.regClass("com/mojang/brigadier/builder/ArgumentBuilder", { methods: builderMethods });
 		ctx.regClass("com/mojang/brigadier/builder/LiteralArgumentBuilder", {
@@ -10044,8 +10073,8 @@
 		ctx.regClass("net/minecraft/util/StringRepresentable$EnumCodec", {
 			interfaces: ["com/mojang/serialization/Codec"],
 			methods: {
-				xmap: function () { return this; }, comapFlatMap: function () { return this; }, flatXmap: function () { return this; },
-				listOf: function () { return this; }, fieldOf: function () { return this; }, optionalFieldOf: function () { return this; },
+				xmap: RET_THIS, comapFlatMap: RET_THIS, flatXmap: RET_THIS,
+				listOf: RET_THIS, fieldOf: RET_THIS, optionalFieldOf: RET_THIS,
 				byName: function (n, def) { return def !== undefined ? def : null; }
 			}
 		});
@@ -10129,7 +10158,7 @@
 		ctx.regClass("net/minecraft/client/gui/components/debug/DebugEntryCategory", {
 			methods: { "<init>": function (label, order) { this._label = label; this._order = toNum(order); } }
 		});
-		ctx.regClass("net/minecraft/client/gui/components/debug/DebugEntryNoop", { methods: { "<init>": function () {} } });
+		ctx.regClass("net/minecraft/client/gui/components/debug/DebugEntryNoop", { methods: { "<init>": NOOP_FN } });
 		var debugEntriesById = ctx.makeObj("java/util/LinkedHashMap", { _entries: [] });
 		var debugProfilesMap = ctx.makeObj("java/util/LinkedHashMap", { _entries: [] });
 		ctx.regClass("net/minecraft/client/gui/components/debug/DebugScreenEntries", {
@@ -10151,7 +10180,7 @@
 			methods: {
 				isOverlayVisible: function () { return !!(ctx.getGameState(false) && ctx.getGameState(false).debugOverlay); },
 				"isOverlayVisible()Z": function () { return this.isOverlayVisible(); },
-				setOverlayVisible: function () {},
+				setOverlayVisible: NOOP_FN,
 				isCurrentlyEnabled: function () { return false; },
 				getCurrentlyEnabled: function () { return ctx.makeObj("java/util/HashSet", { _arr: [] }); }
 			}
@@ -10162,7 +10191,7 @@
 				showDebugScreen: function () { return !!(ctx.getGameState(false) && ctx.getGameState(false).debugOverlay); },
 				"showDebugScreen()Z": function () { return this.showDebugScreen(); },
 				isOverlayVisible: function () { return this.showDebugScreen(); },
-				reset: function () {}
+				reset: NOOP_FN
 			}
 		});
 		ctx.regClass("net/minecraft/client/renderer/fog/FogData", {
@@ -10207,7 +10236,7 @@
 					return this;
 				},
 				immutable: function () { return makeBlockPosObj(ctx, this.x, this.y, this.z); },
-				mutable: function () { return this; }
+				mutable: RET_THIS
 			}
 		});
 		var dirSpecs = [["DOWN", 0, 0, -1, 0], ["UP", 1, 0, 1, 0], ["NORTH", 2, 0, 0, -1], ["SOUTH", 3, 0, 0, 1], ["WEST", 4, -1, 0, 0], ["EAST", 5, 1, 0, 0]];
@@ -10401,8 +10430,8 @@
 				maximumSize: function (n) { this._maxSize = Math.max(0, toInt(n)); return this; },
 				expireAfterWrite: function (d, u) { this._expireMs = Math.max(0, guavaDurationMs(d, u) | 0); this._expireOnAccess = false; return this; },
 				expireAfterAccess: function (d, u) { this._expireMs = Math.max(0, guavaDurationMs(d, u) | 0); this._expireOnAccess = true; return this; },
-				weakKeys: function () { return this; },
-				weakValues: function () { return this; }, concurrencyLevel: function () { return this; },
+				weakKeys: RET_THIS,
+				weakValues: RET_THIS, concurrencyLevel: RET_THIS,
 				build: function () {
 					return ctx.makeObj("com/google/common/cache/Cache", {
 						_map: ctx.makeObj("java/util/HashMap", { _entries: [] }),
@@ -10646,7 +10675,7 @@
 			getTag: function () { return ctx.nativeDefs["java/util/Optional"].staticMethods.empty(); },
 			byNameCodec: function () { return { __cls: "com/mojang/serialization/Codec" }; },
 			holderByNameCodec: function () { return { __cls: "com/mojang/serialization/Codec" }; },
-			freeze: function () { return this; },
+			freeze: RET_THIS,
 			getAttributes: function () { return ctx.makeObj("java/util/HashSet", { _arr: [] }); },
 			getEntryAddedEvent: function () { return this._addedEv || (this._addedEv = ctx.makeObj("net/fabricmc/fabric/api/event/Event", { _listeners: [], _fastListeners: [] })); },
 			getEntryRemovedEvent: function () { return this._removedEv || (this._removedEv = ctx.makeObj("net/fabricmc/fabric/api/event/Event", { _listeners: [], _fastListeners: [] })); }
@@ -10820,7 +10849,7 @@
 				return dx * dx + dy * dy + dz * dz;
 			},
 			distManhattan: function (v) { return Math.abs((this.x | 0) - (v.x | 0)) + Math.abs((this.y | 0) - (v.y | 0)) + Math.abs((this.z | 0) - (v.z | 0)); },
-			immutable: function () { return this; },
+			immutable: RET_THIS,
 			toShortString: function () { return (this.x | 0) + ", " + (this.y | 0) + ", " + (this.z | 0); },
 			toString: function () { return "BlockPos{x=" + (this.x | 0) + ", y=" + (this.y | 0) + ", z=" + (this.z | 0) + "}"; },
 			equals: function (o) { return !!(o && (o.x | 0) === (this.x | 0) && (o.y | 0) === (this.y | 0) && (o.z | 0) === (this.z | 0)); },
@@ -11180,7 +11209,7 @@
 			interfaces: ["net/minecraft/world/level/ItemLike"],
 			methods: {
 				"<init>": function (p) { this._props = p; },
-				asItem: function () { return this; },
+				asItem: RET_THIS,
 				builtInRegistryHolder: function () {
 					return ctx.makeObj("net/minecraft/core/Holder$Reference", {
 						_key: this._key || makeResourceKey("minecraft:item", this._id || "minecraft:air"),
@@ -11322,7 +11351,7 @@
 			"getMainHandItem()Lnet/minecraft/world/item/ItemStack;": function () { return ctx.emptyItemStack; },
 			getOffhandItem: function () { return ctx.emptyItemStack; },
 			"getOffhandItem()Lnet/minecraft/world/item/ItemStack;": function () { return ctx.emptyItemStack; },
-			aiStep: function () {}
+			aiStep: NOOP_FN
 		};
 		var playerMethods = {
 			getFoodData: function () {
@@ -11380,7 +11409,7 @@
 				return cached;
 			},
 			"dimension()Lnet/minecraft/resources/ResourceKey;": function () { return levelMethods.dimension.call(this); },
-			isClientSide: function () { return true; }, "isClientSide()Z": function () { return true; },
+			isClientSide: function () { return true; }, "isClientSide()Z": RET_TRUE,
 			players: function () {
 				var p = getPlayerInstance(ctx);
 				return ctx.makeObj("java/util/ArrayList", { _arr: p ? [p] : [] });
@@ -11652,21 +11681,21 @@
 				},
 				"addMessage(Lnet/minecraft/network/chat/Component;)V": function (c) { this.addMessage(c); },
 				addClientSystemMessage: function (comp) { this.addMessage(comp); },
-				clearMessages: function () {}
+				clearMessages: NOOP_FN
 			}
 		});
 		ctx.regClass("net/minecraft/client/gui/components/BossHealthOverlay", {
 			fields: { minecraft: { get: function () { return getMinecraftInstance(ctx); } } },
-			methods: { extractRenderState: function () {}, render: function () {} }
+			methods: { extractRenderState: NOOP_FN, render: NOOP_FN }
 		});
 		ctx.regClass("net/minecraft/client/gui/components/PlayerTabOverlay", {
 			fields: { minecraft: { get: function () { return getMinecraftInstance(ctx); } } },
-			methods: { extractRenderState: function () {}, render: function () {} }
+			methods: { extractRenderState: NOOP_FN, render: NOOP_FN }
 		});
 		ctx.regClass("net/minecraft/client/gui/Gui", {
 			fields: {
 				minecraft: { get: function () { return getMinecraftInstance(ctx); } },
-				hud: { get: function () { return this; } }
+				hud: { get: RET_THIS }
 			},
 			methods: {
 				setOverlayMessage: function (comp) {
@@ -11687,7 +11716,7 @@
 				},
 				getGuiTicks: function () { return ctx.getGameState(false).tick | 0; },
 				"getGuiTicks()I": function () { return ctx.getGameState(false).tick | 0; },
-				render: function () {}
+				render: NOOP_FN
 			}
 		});
 		ctx.regAlias("net/minecraft/client/gui/Hud", "net/minecraft/client/gui/Gui");
@@ -11699,7 +11728,7 @@
 			"getTitle()Lnet/minecraft/network/chat/Component;": function () { return this.getTitle(); },
 			children: function () { return this._children || (this._children = makeJavaList(ctx, [])); },
 			"children()Ljava/util/List;": function () { return this.children(); },
-			init: function () {}, render: function () {}, tick: function () {}, onClose: function () {}, removed: function () {},
+			init: NOOP_FN, render: NOOP_FN, tick: NOOP_FN, onClose: NOOP_FN, removed: NOOP_FN,
 			isPauseScreen: function () { return this._screenName === "PauseScreen"; }
 		};
 		ctx.regClass("net/minecraft/client/gui/screens/Screen", {
@@ -11717,8 +11746,8 @@
 					if (!this._menu) { this._menu = ctx.makeObj("net/minecraft/world/inventory/AbstractContainerMenu", { slots: makeJavaList(ctx, []) }); }
 					return this._menu;
 				},
-				extractContents: function () {},
-				extractLabels: function () {}
+				extractContents: NOOP_FN,
+				extractLabels: NOOP_FN
 			}
 		});
 		ctx.regClass("net/minecraft/client/renderer/GameRenderer", { methods: { getFov: function () { return ctx.getGameState(false).fov || 70; } } });
@@ -11826,13 +11855,13 @@
 		ctx.regClass("net/minecraft/world/level/block/state/StateDefinition$Builder", {
 			methods: {
 				"<init>": function (owner) { this._owner = owner; },
-				add: function () { return this; },
+				add: RET_THIS,
 				create: function () { return ctx.makeObj("net/minecraft/world/level/block/state/StateDefinition", { _owner: this._owner }); }
 			}
 		});
 		var blockPropsChain = function () { return this; };
 		var blockPropsMethods = {
-			"<init>": function () {},
+			"<init>": NOOP_FN,
 			mapColor: blockPropsChain, noCollision: blockPropsChain, noOcclusion: blockPropsChain, friction: blockPropsChain,
 			speedFactor: blockPropsChain, jumpFactor: blockPropsChain, sound: blockPropsChain, lightLevel: blockPropsChain,
 			strength: blockPropsChain, instabreak: blockPropsChain, randomTicks: blockPropsChain, dynamicShape: blockPropsChain,
@@ -12053,29 +12082,29 @@
 		ctx.regClass("net/minecraft/world/level/block/BaseFireBlock", { superName: "net/minecraft/world/level/block/Block", methods: { "<init>": blockSubInit } });
 		ctx.regClass("net/minecraft/world/level/block/FireBlock", {
 			superName: "net/minecraft/world/level/block/BaseFireBlock",
-			methods: { "<init>": blockSubInit, setFlammable: function () {}, getIgniteOdds: function () { return 0; }, getBurnOdds: function () { return 0; } }
+			methods: { "<init>": blockSubInit, setFlammable: NOOP_FN, getIgniteOdds: function () { return 0; }, getBurnOdds: function () { return 0; } }
 		});
-		ctx.regClass("net/minecraft/world/level/block/entity/BaseContainerBlockEntity", { superName: "net/minecraft/world/level/block/entity/BlockEntity", methods: { "<init>": function () {} } });
-		ctx.regClass("net/minecraft/world/level/block/entity/RandomizableContainerBlockEntity", { superName: "net/minecraft/world/level/block/entity/BaseContainerBlockEntity", methods: { "<init>": function () {} } });
-		ctx.regClass("net/minecraft/world/level/block/entity/SignBlockEntity", { superName: "net/minecraft/world/level/block/entity/BlockEntity", methods: { "<init>": function () {} } });
-		ctx.regClass("net/minecraft/world/level/block/entity/HangingSignBlockEntity", { superName: "net/minecraft/world/level/block/entity/SignBlockEntity", methods: { "<init>": function () {} } });
-		ctx.regClass("net/minecraft/world/entity/projectile/Projectile", { superName: "net/minecraft/world/entity/Entity", methods: { "<init>": function () {} } });
-		ctx.regClass("net/minecraft/world/entity/projectile/throwableitemprojectile/ThrowableItemProjectile", { superName: "net/minecraft/world/entity/projectile/Projectile", methods: { "<init>": function () {} } });
-		ctx.regClass("net/minecraft/world/inventory/RecipeBookMenu", { superName: "net/minecraft/world/inventory/AbstractContainerMenu", methods: { "<init>": function () {} } });
-		ctx.regClass("net/minecraft/client/gui/screens/inventory/AbstractRecipeBookScreen", { superName: "net/minecraft/client/gui/screens/inventory/AbstractContainerScreen", methods: { "<init>": function () {} } });
-		ctx.regClass("net/minecraft/client/gui/screens/ConfirmScreen", { superName: "net/minecraft/client/gui/screens/Screen", methods: { "<init>": function () {} } });
+		ctx.regClass("net/minecraft/world/level/block/entity/BaseContainerBlockEntity", { superName: "net/minecraft/world/level/block/entity/BlockEntity", methods: { "<init>": NOOP_FN } });
+		ctx.regClass("net/minecraft/world/level/block/entity/RandomizableContainerBlockEntity", { superName: "net/minecraft/world/level/block/entity/BaseContainerBlockEntity", methods: { "<init>": NOOP_FN } });
+		ctx.regClass("net/minecraft/world/level/block/entity/SignBlockEntity", { superName: "net/minecraft/world/level/block/entity/BlockEntity", methods: { "<init>": NOOP_FN } });
+		ctx.regClass("net/minecraft/world/level/block/entity/HangingSignBlockEntity", { superName: "net/minecraft/world/level/block/entity/SignBlockEntity", methods: { "<init>": NOOP_FN } });
+		ctx.regClass("net/minecraft/world/entity/projectile/Projectile", { superName: "net/minecraft/world/entity/Entity", methods: { "<init>": NOOP_FN } });
+		ctx.regClass("net/minecraft/world/entity/projectile/throwableitemprojectile/ThrowableItemProjectile", { superName: "net/minecraft/world/entity/projectile/Projectile", methods: { "<init>": NOOP_FN } });
+		ctx.regClass("net/minecraft/world/inventory/RecipeBookMenu", { superName: "net/minecraft/world/inventory/AbstractContainerMenu", methods: { "<init>": NOOP_FN } });
+		ctx.regClass("net/minecraft/client/gui/screens/inventory/AbstractRecipeBookScreen", { superName: "net/minecraft/client/gui/screens/inventory/AbstractContainerScreen", methods: { "<init>": NOOP_FN } });
+		ctx.regClass("net/minecraft/client/gui/screens/ConfirmScreen", { superName: "net/minecraft/client/gui/screens/Screen", methods: { "<init>": NOOP_FN } });
 		ctx.regClass("net/minecraft/world/item/crafting/Recipe", { isInterface: true });
-		ctx.regClass("net/minecraft/world/item/crafting/CustomRecipe", { interfaces: ["net/minecraft/world/item/crafting/Recipe"], methods: { "<init>": function () {} } });
+		ctx.regClass("net/minecraft/world/item/crafting/CustomRecipe", { interfaces: ["net/minecraft/world/item/crafting/Recipe"], methods: { "<init>": NOOP_FN } });
 		ctx.regClass("net/minecraft/world/item/crafting/RecipeSerializer", { isInterface: true });
 		ctx.regClass("net/minecraft/world/level/storage/loot/functions/LootItemFunction", { isInterface: true });
-		ctx.regClass("net/minecraft/world/level/storage/loot/functions/LootItemConditionalFunction", { interfaces: ["net/minecraft/world/level/storage/loot/functions/LootItemFunction"], methods: { "<init>": function () {} } });
+		ctx.regClass("net/minecraft/world/level/storage/loot/functions/LootItemConditionalFunction", { interfaces: ["net/minecraft/world/level/storage/loot/functions/LootItemFunction"], methods: { "<init>": NOOP_FN } });
 		ctx.regClass("net/minecraft/core/dispenser/DispenseItemBehavior", { isInterface: true });
-		ctx.regClass("net/minecraft/core/dispenser/DefaultDispenseItemBehavior", { interfaces: ["net/minecraft/core/dispenser/DispenseItemBehavior"], methods: { "<init>": function () {} } });
-		ctx.regClass("net/minecraft/core/dispenser/OptionalDispenseItemBehavior", { superName: "net/minecraft/core/dispenser/DefaultDispenseItemBehavior", methods: { "<init>": function () {} } });
+		ctx.regClass("net/minecraft/core/dispenser/DefaultDispenseItemBehavior", { interfaces: ["net/minecraft/core/dispenser/DispenseItemBehavior"], methods: { "<init>": NOOP_FN } });
+		ctx.regClass("net/minecraft/core/dispenser/OptionalDispenseItemBehavior", { superName: "net/minecraft/core/dispenser/DefaultDispenseItemBehavior", methods: { "<init>": NOOP_FN } });
 		ctx.regClass("net/minecraft/advancements/CriterionTrigger", { isInterface: true });
-		ctx.regClass("net/minecraft/advancements/triggers/SimpleCriterionTrigger", { interfaces: ["net/minecraft/advancements/CriterionTrigger"], methods: { "<init>": function () {} } });
+		ctx.regClass("net/minecraft/advancements/triggers/SimpleCriterionTrigger", { interfaces: ["net/minecraft/advancements/CriterionTrigger"], methods: { "<init>": NOOP_FN } });
 		ctx.regClass("net/minecraft/world/level/levelgen/feature/Feature", { methods: { "<init>": function (c) { this._codec = c; } } });
-		ctx.regClass("net/minecraft/world/level/saveddata/SavedData", { methods: { "<init>": function () {}, setDirty: function () {} } });
+		ctx.regClass("net/minecraft/world/level/saveddata/SavedData", { methods: { "<init>": NOOP_FN, setDirty: NOOP_FN } });
 		ctx.regClass("net/minecraft/world/level/material/PushReaction", { superName: "java/lang/Enum" });
 		ctx.setDynamicStaticFields("net/minecraft/world/level/material/PushReaction", function (prop) {
 			return ctx.makeObj("net/minecraft/world/level/material/PushReaction", { _name: String(prop), _ordinal: 0 });
@@ -12349,8 +12378,8 @@
 			methods: {
 				isEmpty: function () { return false; },
 				bounds: function () { return ctx.makeObj("net/minecraft/world/phys/AABB", { minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 }); },
-				move: function () { return this; },
-				optimize: function () { return this; }
+				move: RET_THIS,
+				optimize: RET_THIS
 			}
 		});
 		var emptyShape = ctx.makeObj("net/minecraft/world/phys/shapes/VoxelShape", {});
@@ -12374,7 +12403,7 @@
 				LOWER: ctx.makeObj("net/minecraft/world/level/block/state/properties/DoubleBlockHalf", { _name: "LOWER", _ordinal: 1 })
 			}
 		});
-		ctx.regClass("net/minecraft/world/entity/ai/village/poi/PoiType", { methods: { "<init>": function () {} } });
+		ctx.regClass("net/minecraft/world/entity/ai/village/poi/PoiType", { methods: { "<init>": NOOP_FN } });
 		ctx.regClass("net/minecraft/util/StringUtil", {
 			staticMethods: {
 				isNullOrEmpty: function (s) { return (s == null || toJsStr(s).length === 0) ? 1 : 0; },
@@ -12433,12 +12462,12 @@
 		ctx.setDynamicStaticFields("net/minecraft/stats/Stats", function (prop) {
 			return ctx.makeObj("net/minecraft/stats/StatType", { _name: String(prop) });
 		});
-		ctx.regClass("net/minecraft/client/renderer/entity/EntityRenderers", { staticMethods: { register: function () {} } });
-		ctx.regClass("net/minecraft/client/renderer/blockentity/BlockEntityRenderers", { staticMethods: { register: function () {} } });
+		ctx.regClass("net/minecraft/client/renderer/entity/EntityRenderers", { staticMethods: { register: NOOP_FN } });
+		ctx.regClass("net/minecraft/client/renderer/blockentity/BlockEntityRenderers", { staticMethods: { register: NOOP_FN } });
 		var itemPropsChain = function () { return this; };
 		ctx.regClass("net/minecraft/world/item/Item$Properties", {
 			methods: {
-				"<init>": function () {},
+				"<init>": NOOP_FN,
 				stacksTo: itemPropsChain, durability: itemPropsChain, craftRemainder: itemPropsChain,
 				rarity: itemPropsChain, fireResistant: itemPropsChain, food: itemPropsChain,
 				component: itemPropsChain, setId: itemPropsChain, useBlockDescriptionPrefix: itemPropsChain,
@@ -12474,7 +12503,7 @@
 		for (var isi = 0; isi < itemSubclasses.length; isi++) {
 			ctx.regClass(itemSubclasses[isi], {
 				superName: "net/minecraft/world/item/Item",
-				methods: { "<init>": function () {} }
+				methods: { "<init>": NOOP_FN }
 			});
 		}
 		ctx.regClass("net/minecraft/world/item/DispensibleContainerItem", { isInterface: true });
@@ -12508,7 +12537,7 @@
 				"<init>": function (cat, col) { this._cat = cat; this._color = toInt(col); },
 				getCategory: function () { return this._cat || meCatStatics.NEUTRAL; },
 				getColor: function () { return this._color | 0; },
-				addAttributeModifier: function () { return this; }
+				addAttributeModifier: RET_THIS
 			}
 		});
 		ctx.regClass("net/minecraft/world/effect/MobEffectInstance", {
@@ -12533,20 +12562,20 @@
 		});
 		ctx.regClass("net/minecraft/core/component/DataComponentType$Builder", {
 			methods: {
-				persistent: function () { return this; }, networkSynchronized: function () { return this; }, cacheEncoding: function () { return this; },
+				persistent: RET_THIS, networkSynchronized: RET_THIS, cacheEncoding: RET_THIS,
 				build: function () { return ctx.makeObj("net/minecraft/core/component/DataComponentType", {}); }
 			}
 		});
 		ctx.regClass("net/minecraft/core/component/DataComponentMap", {
 			isInterface: true,
 			statics: { EMPTY: ctx.makeObj("net/minecraft/core/component/DataComponentMap", {}) },
-			methods: { get: function () { return null; }, getOrDefault: function (_t, d) { return d; }, has: function () { return false; }, isEmpty: function () { return true; } }
+			methods: { get: RET_NULL, getOrDefault: function (_t, d) { return d; }, has: function () { return false; }, isEmpty: function () { return true; } }
 		});
 		ctx.regClass("net/minecraft/core/component/PatchedDataComponentMap", {
 			interfaces: ["net/minecraft/core/component/DataComponentMap"],
 			methods: {
-				"<init>": function () {},
-				get: function () { return null; }, set: function () { return null; }, remove: function () { return null; }, has: function () { return false; }
+				"<init>": NOOP_FN,
+				get: RET_NULL, set: RET_NULL, remove: RET_NULL, has: function () { return false; }
 			}
 		});
 		ctx.regClass("net/minecraft/core/component/DataComponents", {});
@@ -12555,9 +12584,9 @@
 		});
 		ctx.regClass("net/minecraft/world/entity/EntityType$Builder", {
 			methods: {
-				sized: function () { return this; }, clientTrackingRange: function () { return this; }, updateInterval: function () { return this; },
-				fireImmune: function () { return this; }, noSummon: function () { return this; }, noSave: function () { return this; },
-				eyeHeight: function () { return this; }, build: function (rk) { return ctx.makeObj("net/minecraft/world/entity/EntityType", { _key: rk }); }
+				sized: RET_THIS, clientTrackingRange: RET_THIS, updateInterval: RET_THIS,
+				fireImmune: RET_THIS, noSummon: RET_THIS, noSave: RET_THIS,
+				eyeHeight: RET_THIS, build: function (rk) { return ctx.makeObj("net/minecraft/world/entity/EntityType", { _key: rk }); }
 			},
 			staticMethods: {
 				of: function () { return ctx.makeObj("net/minecraft/world/entity/EntityType$Builder", {}); },
@@ -12576,13 +12605,13 @@
 		ctx.setDynamicStaticFields("net/minecraft/world/level/block/entity/BlockEntityTypes", function (prop) {
 			return ctx.makeObj("net/minecraft/world/level/block/entity/BlockEntityType", { _name: String(prop).toLowerCase() });
 		});
-		ctx.regClass("net/minecraft/world/item/CreativeModeTab$Output", { isInterface: true, methods: { accept: function () {}, acceptAll: function () {} } });
+		ctx.regClass("net/minecraft/world/item/CreativeModeTab$Output", { isInterface: true, methods: { accept: NOOP_FN, acceptAll: NOOP_FN } });
 		ctx.regClass("net/minecraft/world/item/CreativeModeTab$DisplayItemsGenerator", { isInterface: true });
 		ctx.regClass("net/minecraft/world/item/CreativeModeTab$Builder", {
 			methods: {
-				title: function () { return this; }, icon: function () { return this; }, displayItems: function () { return this; },
-				alignedRight: function () { return this; }, hideTitle: function () { return this; }, noScrollBar: function () { return this; },
-				backgroundTexture: function () { return this; },
+				title: RET_THIS, icon: RET_THIS, displayItems: RET_THIS,
+				alignedRight: RET_THIS, hideTitle: RET_THIS, noScrollBar: RET_THIS,
+				backgroundTexture: RET_THIS,
 				build: function () { return ctx.makeObj("net/minecraft/world/item/CreativeModeTab", {}); }
 			}
 		});
@@ -12594,7 +12623,7 @@
 			return makeResourceKey("minecraft:creative_mode_tab", "minecraft:" + String(prop).toLowerCase());
 		});
 		ctx.regClass("net/minecraft/world/level/gamerules/GameRuleCategory", {
-			methods: { "<init>": function () {} },
+			methods: { "<init>": NOOP_FN },
 			staticMethods: { register: function (id) { return ctx.makeObj("net/minecraft/world/level/gamerules/GameRuleCategory", { _id: id }); } }
 		});
 		ctx.setDynamicStaticFields("net/minecraft/world/level/gamerules/GameRuleCategory", function (prop) {
@@ -12611,14 +12640,14 @@
 			interfaces: ["java/util/concurrent/Executor"],
 			methods: {
 				execute: function (r) { if (r) { try { invokeJavaCallback(rt, r, "run", "()V", []); } catch (e) {} } },
-				forName: function () { return this; },
+				forName: RET_THIS,
 				service: function () { return ctx.makeObj("java/util/concurrent/ThreadPoolExecutor", {}); }
 			}
 		});
 		var tracingExec = ctx.makeObj("net/minecraft/TracingExecutor", {});
 		var osPlatNames = ["LINUX", "SOLARIS", "WINDOWS", "OSX", "UNKNOWN"];
 		var osPlatStatics = {};
-		ctx.regClass("net/minecraft/util/Util$OS", { superName: "java/lang/Enum", statics: osPlatStatics, methods: { openUri: function () {}, openFile: function () {} } });
+		ctx.regClass("net/minecraft/util/Util$OS", { superName: "java/lang/Enum", statics: osPlatStatics, methods: { openUri: NOOP_FN, openFile: NOOP_FN } });
 		for (var opi = 0; opi < osPlatNames.length; opi++) {
 			var opo = ctx.makeObj("net/minecraft/util/Util$OS", { _enumName: osPlatNames[opi], _ordinal: opi });
 			osPlatStatics[osPlatNames[opi]] = opo;
@@ -12704,9 +12733,9 @@
 				registry: function (rk) { return ctx.makeObj("net/minecraft/resources/FileToIdConverter", { _prefix: rk && rk._id ? rk._id.getPath() : "", _ext: ".json" }); }
 			}
 		});
-		ctx.regClass("net/minecraft/server/packs/resources/SimpleJsonResourceReloadListener", { methods: { "<init>": function () {} } });
-		ctx.regClass("net/minecraft/server/packs/resources/PreparableReloadListener$StateKey", { methods: { "<init>": function () {} } });
-		ctx.regClass("net/minecraft/client/gui/components/toasts/SystemToast$SystemToastId", { methods: { "<init>": function () {} } });
+		ctx.regClass("net/minecraft/server/packs/resources/SimpleJsonResourceReloadListener", { methods: { "<init>": NOOP_FN } });
+		ctx.regClass("net/minecraft/server/packs/resources/PreparableReloadListener$StateKey", { methods: { "<init>": NOOP_FN } });
+		ctx.regClass("net/minecraft/client/gui/components/toasts/SystemToast$SystemToastId", { methods: { "<init>": NOOP_FN } });
 		ctx.regClass("net/minecraft/advancements/predicates/MinMaxBounds$Ints", {
 			statics: { ANY: ctx.makeObj("net/minecraft/advancements/predicates/MinMaxBounds$Ints", {}) },
 			methods: { matches: function () { return true; } },
@@ -12767,7 +12796,7 @@
 		ctx.regClass("net/minecraft/world/inventory/CraftingContainer", { isInterface: true, interfaces: ["net/minecraft/world/Container"] });
 		ctx.regClass("net/minecraft/world/MenuProvider", { isInterface: true });
 		ctx.regClass("net/minecraft/client/gui/components/toasts/ToastManager", {
-			methods: { addToast: function () {} }
+			methods: { addToast: NOOP_FN }
 		});
 		ctx.regClass("net/minecraft/client/gui/components/toasts/RecipeToast", {
 			staticMethods: {
@@ -12802,13 +12831,13 @@
 		ctx.regClass("net/fabricmc/fabric/impl/networking/PacketListenerExtensions", {
 			isInterface: true,
 			methods: {
-				getAddon: function () { return null; }
+				getAddon: RET_NULL
 			}
 		});
 		ctx.regClass("net/minecraft/client/multiplayer/ClientCommonPacketListenerImpl", {
 			interfaces: ["net/fabricmc/fabric/impl/networking/PacketListenerExtensions"],
 			fields: { minecraft: { get: function () { return getMinecraftInstance(ctx); } } },
-			methods: { getAddon: function () { return null; } }
+			methods: { getAddon: RET_NULL }
 		});
 		ctx.regClass("net/minecraft/client/multiplayer/ClientPacketListener", {
 			superName: "net/minecraft/client/multiplayer/ClientCommonPacketListenerImpl",
@@ -12819,7 +12848,7 @@
 			methods: {
 				getLevel: function () { return getLevelInstance(ctx); },
 				"getLevel()Lnet/minecraft/client/multiplayer/ClientLevel;": function () { return getLevelInstance(ctx); },
-				send: function () {},
+				send: NOOP_FN,
 				sendChat: function (msg) {
 					var em = ctx.eagler();
 					if (em && typeof em.sendChat === "function") { em.sendChat(toJsStr(msg)); }
@@ -12836,7 +12865,7 @@
 			}
 		});
 		ctx.regClass("net/minecraft/client/multiplayer/MultiPlayerGameMode", {
-			methods: { getPlayerMode: function () { return null; } }
+			methods: { getPlayerMode: RET_NULL }
 		});
 		ctx.regClass("net/minecraft/client/multiplayer/chat/ChatListener", {});
 		ctx.regClass("net/minecraft/network/PacketEncoder", {});
@@ -12984,7 +13013,7 @@
 		var rpBuilderSelf = function () { return this; };
 		ctx.regClass("com/mojang/renderpearl/api/pipeline/RenderPipeline$Builder", {
 			methods: {
-				"<init>": function () {},
+				"<init>": NOOP_FN,
 				withLocation: rpBuilderSelf, withVertexShader: rpBuilderSelf, withFragmentShader: rpBuilderSelf,
 				withShaderDefine: rpBuilderSelf, withSampler: rpBuilderSelf, withUniform: rpBuilderSelf,
 				withBindGroupLayout: rpBuilderSelf, withBlend: rpBuilderSelf, withCull: rpBuilderSelf,
@@ -13023,12 +13052,12 @@
 		ctx.regClass("net/minecraft/server/packs/repository/PackRepository", {
 			fields: { sources: ctx.makeObj("java/util/LinkedHashSet", { _arr: [] }) },
 			methods: {
-				addPackFinder: function () {},
+				addPackFinder: NOOP_FN,
 				getAvailableIds: function () { return makeJavaList(ctx, []); },
 				getSelectedIds: function () { return makeJavaList(ctx, []); },
 				getAvailablePacks: function () { return makeJavaList(ctx, []); },
 				getSelectedPacks: function () { return makeJavaList(ctx, []); },
-				reload: function () {}
+				reload: NOOP_FN
 			}
 		});
 		ctx.regClass("net/minecraft/client/User", {
@@ -13096,7 +13125,7 @@
 				getCameraEntity: function () { return getPlayerInstance(ctx); },
 				isSameThread: function () { return true; },
 				getGameDirectory: function () { return ctx.makeObj("java/io/File", { _path: "/" }); },
-				tick: function () {}
+				tick: NOOP_FN
 			},
 			staticMethods: {
 				getInstance: function () { return getMinecraftInstance(ctx); },
@@ -13412,13 +13441,13 @@
 		ctx.regClass("org/spongepowered/asm/mixin/extensibility/IMixinConfigPlugin", {
 			isInterface: true,
 			methods: {
-				onLoad: function () {},
-				getRefMapperConfig: function () { return null; },
+				onLoad: NOOP_FN,
+				getRefMapperConfig: RET_NULL,
 				shouldApplyMixin: function () { return 1; },
-				acceptTargets: function () {},
-				getMixins: function () { return null; },
-				preApply: function () {},
-				postApply: function () {}
+				acceptTargets: NOOP_FN,
+				getMixins: RET_NULL,
+				preApply: NOOP_FN,
+				postApply: NOOP_FN
 			}
 		});
 		ctx.regClass("org/spongepowered/asm/mixin/extensibility/IMixinInfo", {
@@ -13452,7 +13481,7 @@
 				getSide: function () { return meSideStatics.CLIENT; },
 				getObfuscationContext: function () { return "named"; },
 				getOption: function () { return false; },
-				getOptionValue: function () { return null; }
+				getOptionValue: RET_NULL
 			},
 			staticMethods: {
 				getCurrentEnvironment: function () { return meSingleton; },
@@ -13502,8 +13531,8 @@
 		});
 		ctx.regClass("com/llamalad7/mixinextras/MixinExtrasBootstrap", {
 			staticMethods: {
-				init: function () {},
-				"init()V": function () {},
+				init: NOOP_FN,
+				"init()V": NOOP_FN,
 				getVersion: function () { return "0.5.0"; }
 			}
 		});
@@ -14667,7 +14696,7 @@
 				case MP_SERVER_PLAYER:
 					val = (ev && ev.serverPlayer) || (ev && ev.player) || getServerPlayerInstance(ctx); break;
 				case MP_RUNNABLE:
-					val = (ev && ev.runnable) || ctx.makeObj("java/lang/Runnable", { run: function () {} }); break;
+					val = (ev && ev.runnable) || ctx.makeObj("java/lang/Runnable", { run: NOOP_FN }); break;
 				case MP_HOLDER:
 					val = (ev && ev.holder) || ctx.makeObj("net/minecraft/core/Holder$Direct", {
 						_val: ctx.makeObj("net/minecraft/world/effect/MobEffect", { _name: "unknown" })

@@ -68,6 +68,8 @@ public final class WebMods {
 	public static final String LS_MOD_PROFILE = "minecraft.modprofile.selected";
 	/** Optional localStorage override for the local mod-builder base URL. */
 	public static final String LS_MOD_BUILDER_URL = "minecraft.modbuilder.url";
+	/** localStorage hint read by index.html to preload JVM mod translator/bridge only when Java mods are enabled. */
+	public static final String LS_HAS_JAVA_MODS = "minecraft.webmods.hasJavaMods";
 
 	private static final int FALLBACK_RESOURCE_FORMAT = 97;
 	private static final int FALLBACK_DATA_FORMAT = 121;
@@ -79,6 +81,8 @@ public final class WebMods {
 	private static final Set<String> disabledFiles = new HashSet<>();
 	private static final Set<String> runningJsFiles = new HashSet<>();
 	private static final Set<String> runningJvmFiles = new HashSet<>();
+	private static final Map<String, byte[]> pendingJvmLoads = new LinkedHashMap<>();
+	private static boolean jvmScriptsLoading;
 	private static String status = "";
 	private static String bootedProfile = "";
 	private static Runnable onChanged;
@@ -1175,6 +1179,9 @@ public final class WebMods {
 						toast("Loaded Java mod (partial)", info.name + " (" + truncate(mod.jvmSummary, 72) + ")");
 					}
 				}
+			} else if (pendingJvmLoads.containsKey(storedName)) {
+				status = "Loading Java runtime for " + info.name + "...";
+				toast("Loading Java mod", info.name + " (downloading translator runtime...)");
 			} else if (isModInBootedProfile(storedName, info.id)) {
 				status = "Active in WASM profile: " + info.displayTitle();
 				toast("Mod active", info.displayTitle() + " is active in running WASM profile.");
@@ -1188,6 +1195,7 @@ public final class WebMods {
 				status = "Java mod error in " + info.name + ": " + mod.runtimeError;
 				toast("Java mod error: " + info.name, truncate(mod.runtimeError, 80));
 			}
+			syncHasJavaModsFlag();
 		} else if (info.kind == ModJarInspector.ModKind.FORGE_UNSUPPORTED) {
 			status = info.name + ": Forge/NeoForge bytecode is unsupported in browser";
 			toast("Forge mod unsupported", "Stored for inspection; Forge bytecode cannot run in TeaVM WASM.");
@@ -1240,6 +1248,8 @@ public final class WebMods {
 							status = "Loaded Java mod (partial): " + mod.info.name + " (" + mod.jvmSummary + ")";
 							toast("Loaded Java mod (partial)", mod.info.name + " (" + truncate(mod.jvmSummary, 72) + ")");
 						}
+					} else if (pendingJvmLoads.containsKey(filename)) {
+						status = "Loading Java runtime for " + mod.info.name + "...";
 					} else if (isModInBootedProfile(filename, mod.info.id)) {
 						status = "Enabled " + mod.info.displayTitle() + " (active in WASM profile)";
 					} else if (isBuilderConnected()) {
@@ -1265,6 +1275,7 @@ public final class WebMods {
 					status = "Disabled " + mod.info.name;
 				}
 			}
+			syncHasJavaModsFlag();
 			if (batchDepth > 0) {
 				batchSavesDirty = true;
 				batchNotifyDirty = true;
@@ -1365,12 +1376,14 @@ public final class WebMods {
 	/** Delete a stored mod and clean up live JS listeners, extracted packs, and staged Fabric builds. */
 	public static void remove(final String filename) {
 		InstalledMod mod = mods.remove(filename);
+		pendingJvmLoads.remove(filename);
 		boolean wasFabric = mod != null && mod.isFabricBakeable();
 		String modId = mod != null ? mod.info.id : "";
 		boolean syncBuilder = wasFabric && (isBuilderConnected() || isModInBootedProfile(filename, modId));
 		if (mod != null) {
 			unloadModRuntime(mod, true);
 		}
+		syncHasJavaModsFlag();
 		ModrinthClient.forgetInstalled(modId, filename);
 		disabledFiles.remove(filename);
 		new File(DIR + "/" + filename).delete();
@@ -1842,6 +1855,18 @@ public final class WebMods {
 			}
 			mods.put(name, mod);
 		}
+		syncHasJavaModsFlag();
+	}
+
+	private static void syncHasJavaModsFlag() {
+		boolean any = false;
+		for (InstalledMod mod : mods.values()) {
+			if (mod.enabled && mod.canRunViaTranslator()) {
+				any = true;
+				break;
+			}
+		}
+		jsSetHasJavaModsFlag(any);
 	}
 
 	private static int modActivationPriority(final InstalledMod mod) {
@@ -1959,11 +1984,23 @@ public final class WebMods {
 		mod.runtimeError = "";
 
 		if (isModInBootedProfile(mod.file, mod.info.id)) {
+			pendingJvmLoads.remove(mod.file);
 			runningJvmFiles.remove(mod.file);
 			refreshJvmHookFlags();
 			return;
 		}
 
+		if (!jsHasJvmTranslator() && jsCanEnsureJvmMods()) {
+			pendingJvmLoads.put(mod.file, bytes);
+			mod.jvmSummary = "Loading Java runtime...";
+			if (!jvmScriptsLoading) {
+				jvmScriptsLoading = true;
+				jsEnsureJvmMods(WebMods::onJvmModsScriptsReady);
+			}
+			return;
+		}
+
+		pendingJvmLoads.remove(mod.file);
 		jsUnloadJavaMod(mod.file);
 		boolean ok = jsRunJavaJar(mod.file, mod.info.id, mod.info.name, mod.info.version, Int8Array.copyFromJavaArray(bytes));
 		mod.jvmClassesLoaded = jsJvmReportClassesLoaded(mod.file);
@@ -1988,6 +2025,50 @@ public final class WebMods {
 			System.out.println("[webmods] Java mod translation error (" + mod.file + "): " + mod.runtimeError);
 		}
 		refreshJvmHookFlags();
+	}
+
+	private static void onJvmModsScriptsReady(final boolean ok) {
+		jvmScriptsLoading = false;
+		if (pendingJvmLoads.isEmpty()) {
+			return;
+		}
+		List<Map.Entry<String, byte[]>> queued = new ArrayList<>(pendingJvmLoads.entrySet());
+		pendingJvmLoads.clear();
+		queued.sort((a, b) -> {
+			InstalledMod ma = mods.get(a.getKey());
+			InstalledMod mb = mods.get(b.getKey());
+			return Integer.compare(
+				ma != null ? modActivationPriority(ma) : 99,
+				mb != null ? modActivationPriority(mb) : 99);
+		});
+		int loadedCount = 0;
+		String lastLoadedName = "";
+		for (Map.Entry<String, byte[]> entry : queued) {
+			InstalledMod mod = mods.get(entry.getKey());
+			if (mod == null || !mod.enabled || !mod.canRunViaTranslator()) {
+				continue;
+			}
+			if (!ok || !jsHasJvmTranslator()) {
+				mod.jvmTranslated = false;
+				mod.jvmSummary = "";
+				mod.runtimeError = "Failed to load offline Java mod runtime";
+				continue;
+			}
+			runJavaMod(mod, entry.getValue());
+			if (mod.jvmTranslated) {
+				loadedCount++;
+				lastLoadedName = mod.info.name;
+			}
+		}
+		if (loadedCount > 0) {
+			status = loadedCount == 1
+				? ("Loaded Java mod: " + lastLoadedName)
+				: ("Loaded " + loadedCount + " Java mods");
+			toast(loadedCount == 1 ? "Loaded Java mod" : "Loaded Java mods",
+				loadedCount == 1 ? lastLoadedName : (loadedCount + " mods active"));
+		}
+		refreshJvmHookFlags();
+		notifyChanged();
 	}
 
 	private static String formatJvmFallbackSummary(final InstalledMod mod) {
@@ -2038,6 +2119,7 @@ public final class WebMods {
 			runtimeChanged = true;
 		}
 		if (mod.canRunViaTranslator()) {
+			pendingJvmLoads.remove(mod.file);
 			jsUnloadJavaMod(mod.file);
 			mod.jvmTranslated = false;
 			mod.jvmSummary = "";
@@ -3406,6 +3488,29 @@ public final class WebMods {
 		+ "return 0;")
 	private static native int jsJvmHookEpoch();
 
+	@JSFunctor
+	private interface BoolCallback extends JSObject {
+		void call(boolean ok);
+	}
+
+	@JSBody(params = {"hasMods"}, script = ""
+		+ "try {"
+		+ "  if (hasMods) { window.localStorage.setItem('minecraft.webmods.hasJavaMods', '1'); }"
+		+ "  else { window.localStorage.removeItem('minecraft.webmods.hasJavaMods'); }"
+		+ "} catch (e) {}")
+	private static native void jsSetHasJavaModsFlag(boolean hasMods);
+
+	@JSBody(script = "return !!(window.EaglerJvmTranslator && typeof window.EaglerJvmTranslator.loadJar === 'function');")
+	private static native boolean jsHasJvmTranslator();
+
+	@JSBody(script = "return typeof window.__minecraftEnsureJvmMods === 'function';")
+	private static native boolean jsCanEnsureJvmMods();
+
+	@JSBody(params = {"cb"}, script = ""
+		+ "if (typeof window.__minecraftEnsureJvmMods !== 'function') { cb(false); return; }"
+		+ "window.__minecraftEnsureJvmMods().then(function(ok) { cb(!!ok); }, function() { cb(false); });")
+	private static native void jsEnsureJvmMods(BoolCallback cb);
+
 	@JSBody(params = {"filename", "id", "name", "version", "int8Data"}, script = ""
 		+ "var reports = window.__eaglerJvmReports || (window.__eaglerJvmReports = {});"
 		+ "var t = window.EaglerJvmTranslator;"
@@ -3414,7 +3519,9 @@ public final class WebMods {
 		+ "  return false;"
 		+ "}"
 		+ "try {"
-		+ "  var u8 = new Uint8Array(int8Data.buffer.slice(int8Data.byteOffset, int8Data.byteOffset + int8Data.byteLength));"
+		+ "  var u8 = (int8Data.byteOffset === 0 && int8Data.byteLength === int8Data.buffer.byteLength)"
+		+ "    ? new Uint8Array(int8Data.buffer)"
+		+ "    : new Uint8Array(int8Data.buffer.slice(int8Data.byteOffset, int8Data.byteOffset + int8Data.byteLength));"
 		+ "  var res = t.loadJar(filename, u8, { id: id || '', name: name || '', version: version || '', filename: filename });"
 		+ "  var ok = !!(res && res.ok);"
 		+ "  var cls = res && res.classesLoaded ? (res.classesLoaded | 0) : 0;"

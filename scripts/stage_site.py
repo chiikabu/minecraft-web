@@ -500,11 +500,28 @@ def _apply_relays_to_net_js(args, data):
             return patched.encode("utf-8"), len(entries), "relays.local.txt", True
     return data, 0, "", False
 
+def _minify_css_bytes(data):
+    try:
+        css = data.decode("utf-8")
+        if "</style" in css.lower() or "]]>" in css:
+            return data
+        out = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+        out = re.sub(r"\s+", " ", out)
+        out = re.sub(r"\s*([{};,])\s*", r"\1", out)
+        out = re.sub(r":\s+", ":", out)
+        out = out.replace(";}", "}").strip()
+        if not out or "</style" in out.lower() or "]]>" in out:
+            return data
+        return out.encode("utf-8")
+    except Exception:
+        return data
+
 def stage_page(args, jar, out, work):
     sources = [(TEMPLATES / name, name) for name in PAGE_FILES]
     sources.append((HERE / "minecraft_blobstore.js", "minecraft_blobstore.js"))
     node_bin = shutil.which("node")
-    do_minify = (not getattr(args, "no_minify", False)) and bool(node_bin) and UGLIFY_BIN.is_file()
+    minify_enabled = not getattr(args, "no_minify", False)
+    do_minify = minify_enabled and bool(node_bin) and UGLIFY_BIN.is_file()
     use_cache = not getattr(args, "no_cache", False)
     js_jobs = []
     relay_info = (0, "")
@@ -518,6 +535,8 @@ def stage_page(args, jar, out, work):
                 file_cache = False
         if do_minify and name.endswith(".js"):
             js_jobs.append((name, data, file_cache))
+        elif minify_enabled and name.endswith(".css"):
+            (out / name).write_bytes(_minify_css_bytes(data))
         else:
             (out / name).write_bytes(data)
     if js_jobs:
@@ -704,6 +723,7 @@ def build(args, out, work):
         shard_meta = {
             "v": 1,
             "hasWgsl": bool(wgsl_count),
+            "objectsEmpty": not bool(packed),
             "bakedSha256": sha256(baked),
             "indexSha256": sha256(index_json),
             "assetsSha256": sha256(assets),

@@ -132,6 +132,7 @@ public class WebMain {
 			return;
 		}
 		ensureWorkerStarted();
+		WebSaves.prefetchRestore();
 		SharedConstants.CHECK_DATA_FIXER_SCHEMA = false;
 		SharedConstants.tryDetectVersion();
 		long bootstrapStart = System.currentTimeMillis();

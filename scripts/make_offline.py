@@ -75,14 +75,15 @@ SRC = os.path.join(REPO, "site")
 MC_OBJECTS = os.path.join(os.path.expanduser("~"), "AppData", "Roaming", ".minecraft", "assets", "objects")
 DEFAULT_ZIG = os.environ.get("ZIG", "")
 MESH_WORKER_SPAWN = 'new Worker(new URL("minecraft-web-mesh-worker.js", location.href))'
+MESH_WORKER_RE = re.compile(r'new Worker\(\s*new URL\(\s*["\']minecraft-web-mesh-worker\.js["\']\s*,\s*location\.href\s*\)\s*\)')
 PAGE_SCRIPTS = (
     "minecraft_blobstore.js",
     "minecraft-web-net.js",
     "minecraft-web-shell.js",
-    "minecraft-web-touch.js",
-    "minecraft-web-mesh.js",
 )
 PACKED_SCRIPTS = (
+    ("js_mesh", "minecraft-web-mesh.js"),
+    ("js_touch", "minecraft-web-touch.js"),
     ("js_translator", "minecraft-web-jvm-translator.js"),
     ("js_bridge", "minecraft-web-jvm-bridge.js"),
     ("js_modrinth", "minecraft-web-modrinth.js"),
@@ -725,30 +726,45 @@ BOOT = r""""use strict";
 		};
 	}
 
-	function installObjectShim(bin, map, ogvp) {
+	function bytesToBinaryString(bytes) {
+		var len = bytes.length;
+		if (!len) { return ""; }
+		var parts = [];
+		for (var i = 0; i < len; i += 8192) {
+			parts.push(String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 8192, len))));
+		}
+		return parts.length === 1 ? parts[0] : parts.join("");
+	}
+
+	function installObjectShim(bin, map, getOgvp, ensureOgvp) {
 		var files = null;
 		var objectUrls = {};
 		var objectUrlOrder = [];
 		var MAX_OBJECT_URLS = 8;
 		var textFor = function (url) {
 			if (files === null) {
-				try { files = JSON.parse(window.__minecraftFiles || "{}"); } catch (e) { files = {}; }
+				var rawFiles = window.__minecraftFiles;
+				if (rawFiles && typeof rawFiles === "object") { files = rawFiles; }
+				else { try { files = JSON.parse(rawFiles || "{}"); } catch (e) { files = {}; } }
 			}
 			var name = String(url || "").replace(/^.*\//, "").replace(/[?#].*$/, "");
 			return Object.prototype.hasOwnProperty.call(files, name) ? files[name] : null;
 		};
-		var sliceFor = function (url) {
+		var shaFor = function (url) {
 			var m = /objects\/[0-9a-f]{2}\/([0-9a-f]{40})/.exec(url || "");
-			if (!m) { return null; }
-			var sha = m[1];
+			return m ? m[1] : null;
+		};
+		var sliceForSha = function (sha) {
+			if (!sha) { return null; }
 			var span = map[sha];
 			if (span) { return bin.subarray(span[0], span[0] + span[1]); }
-			return ogvp ? ogvp.decode(sha) : null;
+			var dec = getOgvp ? getOgvp() : null;
+			return dec ? dec.decode(sha) : null;
 		};
+		var sliceFor = function (url) { return sliceForSha(shaFor(url)); };
 		window.__minecraftObjectUrl = function (url) {
-			var m = /objects\/[0-9a-f]{2}\/([0-9a-f]{40})/.exec(url || "");
-			if (!m) { return url; }
-			var sha = m[1];
+			var sha = shaFor(url);
+			if (!sha) { return url; }
 			if (objectUrls[sha]) {
 				var idx = objectUrlOrder.indexOf(sha);
 				if (idx >= 0 && idx !== objectUrlOrder.length - 1) {
@@ -757,7 +773,7 @@ BOOT = r""""use strict";
 				}
 				return objectUrls[sha];
 			}
-			var slice = sliceFor(url);
+			var slice = sliceForSha(sha);
 			if (!slice) { return url; }
 			var blobUrl = URL.createObjectURL(new Blob([slice], { type: "audio/ogg" }));
 			objectUrls[sha] = blobUrl;
@@ -773,39 +789,33 @@ BOOT = r""""use strict";
 		var P = XMLHttpRequest.prototype, open = P.open, send = P.send, overrideMime = P.overrideMimeType;
 		P.open = function (method, url, async) {
 			this.__eagText = textFor(url);
-			this.__eagHit = this.__eagText === null ? sliceFor(url) : null;
+			var sha = this.__eagText === null ? shaFor(url) : null;
+			this.__eagHit = sha ? sliceForSha(sha) : null;
 			this.__eagAsync = async !== false;
 			this.__eagBinaryText = false;
-			if (this.__eagText !== null || this.__eagHit) { return; }
+			this.__eagOgvpSha = (sha && !this.__eagHit && this.__eagAsync && ensureOgvp && (!getOgvp || !getOgvp())) ? sha : null;
+			if (this.__eagText !== null || this.__eagHit || this.__eagOgvpSha) { return; }
 			return open.apply(this, arguments);
 		};
 		P.overrideMimeType = function (mime) {
-			if (this.__eagText !== null || this.__eagHit) {
+			if (this.__eagText !== null || this.__eagHit || this.__eagOgvpSha) {
 				this.__eagBinaryText = typeof mime === "string" && mime.indexOf("x-user-defined") >= 0;
 				return;
 			}
 			return overrideMime.apply(this, arguments);
 		};
-		P.send = function () {
-			var self = this, hit = this.__eagHit, text = this.__eagText;
-			if (text === null && !hit) { return send.apply(this, arguments); }
+		function finishShim(self, text, hit, binaryText, isAsync) {
 			var define = function (key, value) { Object.defineProperty(self, key, { value: value, configurable: true }); };
-			var isArrayBuffer = this.responseType === "arraybuffer" && hit;
+			var isArrayBuffer = self.responseType === "arraybuffer" && hit;
 			var body = "";
 			if (text !== null) {
-				if (this.__eagBinaryText && /[^\x00-\x7f]/.test(text) && typeof TextEncoder === "function") {
-					var enc = new TextEncoder().encode(text);
-					var out = new Array(enc.length);
-					for (var ei = 0; ei < enc.length; ei++) { out[ei] = String.fromCharCode(enc[ei] & 255); }
-					body = out.join("");
+				if (binaryText && /[^\x00-\x7f]/.test(text) && typeof TextEncoder === "function") {
+					body = bytesToBinaryString(new TextEncoder().encode(text));
 				} else {
 					body = text;
 				}
-			}
-			else if (!isArrayBuffer) {
-				var chars = new Array(hit.length);
-				for (var i = 0; i < hit.length; i++) { chars[i] = String.fromCharCode(hit[i] & 255); }
-				body = chars.join("");
+			} else if (!isArrayBuffer) {
+				body = bytesToBinaryString(hit);
 			}
 			define("status", 200); define("readyState", 4); define("statusText", "OK");
 			if (!isArrayBuffer) { define("responseText", body); }
@@ -815,7 +825,32 @@ BOOT = r""""use strict";
 				if (self.onreadystatechange) { self.onreadystatechange(); }
 				if (self.onload) { self.onload(); }
 			};
-			if (this.__eagAsync) { setTimeout(fire, 0); } else { fire(); }
+			if (isAsync) { setTimeout(fire, 0); } else { fire(); }
+		}
+		P.send = function () {
+			var self = this, hit = this.__eagHit, text = this.__eagText, ogvpSha = this.__eagOgvpSha;
+			if (text === null && !hit && !ogvpSha) { return send.apply(this, arguments); }
+			if (ogvpSha) {
+				var binText = this.__eagBinaryText;
+				ensureOgvp().then(function (dec) {
+					var decoded = dec ? dec.decode(ogvpSha) : null;
+					if (decoded) {
+						finishShim(self, null, decoded, binText, true);
+					} else {
+						Object.defineProperty(self, "status", { value: 404, configurable: true });
+						Object.defineProperty(self, "readyState", { value: 4, configurable: true });
+						if (self.onreadystatechange) { self.onreadystatechange(); }
+						if (self.onerror) { self.onerror(); }
+					}
+				}, function () {
+					Object.defineProperty(self, "status", { value: 500, configurable: true });
+					Object.defineProperty(self, "readyState", { value: 4, configurable: true });
+					if (self.onreadystatechange) { self.onreadystatechange(); }
+					if (self.onerror) { self.onerror(); }
+				});
+				return;
+			}
+			finishShim(self, text, hit, this.__eagBinaryText, this.__eagAsync);
 		};
 	}
 
@@ -975,9 +1010,15 @@ BOOT = r""""use strict";
 					new Blob([rest.js_mesh_worker], { type: "text/javascript" })
 				);
 			}
+			if (rest.js_mesh && rest.js_mesh.length) {
+				(0, eval)(td.decode(rest.js_mesh));
+			}
+			if (rest.js_touch && rest.js_touch.length
+				&& ((typeof navigator !== "undefined" && navigator.maxTouchPoints > 0) || /[?&]touch=1(?:&|$)/.test(location.search || ""))) {
+				(0, eval)(td.decode(rest.js_touch));
+			}
 			if (rest.js_simd_kernels && rest.js_simd_kernels.length) {
 				simdSrc = td.decode(rest.js_simd_kernels);
-				window.__minecraftWebSimdKernelsText = simdSrc;
 				(0, eval)(simdSrc);
 			} else {
 				var simdEl = document.getElementById("simd-kernels-src");
@@ -986,14 +1027,48 @@ BOOT = r""""use strict";
 			var runtime = td.decode(rest.runtime);
 			(0, eval)(runtime);
 			if (!window.TeaVM || !TeaVM.wasmGC) { throw new Error("TeaVM WASM-GC runtime did not load"); }
-			if (rest.js_translator && rest.js_translator.length) { (0, eval)(td.decode(rest.js_translator)); }
-			if (rest.js_bridge && rest.js_bridge.length) { (0, eval)(td.decode(rest.js_bridge)); }
-			if (rest.js_modrinth && rest.js_modrinth.length) { (0, eval)(td.decode(rest.js_modrinth)); }
-			if (rest.js_wgsl && rest.js_wgsl.length) { (0, eval)(td.decode(rest.js_wgsl)); }
-			if (rest.wgsl_wasm && rest.wgsl_wasm.length) { window.__minecraftWgslTranslatorBytes = rest.wgsl_wasm.slice(); }
+
+			var hasSavedJavaMods = false;
+			try { hasSavedJavaMods = window.localStorage.getItem("minecraft.webmods.hasJavaMods") === "1"; } catch (e) {}
+			var packedTranslator = null, packedBridge = null, packedModrinth = null;
+			if (hasSavedJavaMods) {
+				if (rest.js_translator && rest.js_translator.length) { (0, eval)(td.decode(rest.js_translator)); }
+				if (rest.js_bridge && rest.js_bridge.length) { (0, eval)(td.decode(rest.js_bridge)); }
+			} else {
+				packedTranslator = (rest.js_translator && rest.js_translator.length) ? rest.js_translator.slice() : null;
+				packedBridge = (rest.js_bridge && rest.js_bridge.length) ? rest.js_bridge.slice() : null;
+			}
+			window.__minecraftEnsureJvmMods = function () {
+				if (window.EaglerJvmTranslator && window.EaglerJvmBridge) { return Promise.resolve(true); }
+				try {
+					if (packedTranslator) { (0, eval)(td.decode(packedTranslator)); packedTranslator = null; }
+					if (packedBridge) { (0, eval)(td.decode(packedBridge)); packedBridge = null; }
+					return Promise.resolve(!!window.EaglerJvmTranslator);
+				} catch (err) {
+					console.error("[26.3-offline] lazy JVM mod runtime eval failed", err);
+					return Promise.resolve(false);
+				}
+			};
+			packedModrinth = (rest.js_modrinth && rest.js_modrinth.length) ? rest.js_modrinth.slice() : null;
+			window.__minecraftEnsureModrinth = function () {
+				if (window.MinecraftWebModrinth) { return Promise.resolve(true); }
+				try {
+					if (packedModrinth) { (0, eval)(td.decode(packedModrinth)); packedModrinth = null; }
+					return Promise.resolve(!!window.MinecraftWebModrinth);
+				} catch (err) {
+					console.error("[26.3-offline] lazy Modrinth eval failed", err);
+					return Promise.resolve(false);
+				}
+			};
+			if (rest.js_wgsl && rest.js_wgsl.length && window.__minecraftEarlyWebGpuWanted) {
+				(0, eval)(td.decode(rest.js_wgsl));
+			}
+			if (rest.wgsl_wasm && rest.wgsl_wasm.length && window.__minecraftEarlyWebGpuWanted) {
+				window.__minecraftWgslTranslatorBytes = rest.wgsl_wasm.slice();
+			}
 
 			var meta = JSON.parse(td.decode(rest.meta));
-			window.__minecraftFiles = JSON.stringify(meta.files);
+			window.__minecraftFiles = meta.files || {};
 			window.__minecraftAssetsIndex = td.decode(rest.index);
 			// Own buffers: subarrays would pin the whole archive buffer for the session.
 			var assets = rest.assets.slice();
@@ -1023,21 +1098,37 @@ BOOT = r""""use strict";
 			}
 			shaderWarm = null;
 			var ogvp = null;
+			var ogvpPromise = null;
 			var sfxEl = document.getElementById("p-sfx");
+			var ensureOgvp = null;
 			if (sfxEl && ogvpWasm && ogvpMeta) {
-				var sfxT0 = performance.now();
-				var ogvpAudio = window.__minecraftPayloadDecode(sfxEl);
-				removeEl(sfxEl);
-				ogvp = await createOgvpDecoder(ogvpWasm, ogvpMeta, ogvpAudio);
-				ogvpWasm = null;
-				console.info("[26.3-offline] OGVP-V4 lazy audio decoder ready (" + (ogvp ? ogvp.count : 0) + " sounds, " + Math.round(performance.now() - sfxT0) + "ms)");
+				ensureOgvp = function () {
+					if (!ogvpPromise) {
+						ogvpPromise = (async function () {
+							var sfxT0 = performance.now();
+							var ogvpAudio = window.__minecraftPayloadDecode(sfxEl);
+							removeEl(sfxEl);
+							sfxEl = null;
+							var wBytes = ogvpWasm, mBytes = ogvpMeta;
+							ogvpWasm = null; ogvpMeta = null;
+							ogvp = await createOgvpDecoder(wBytes, mBytes, ogvpAudio);
+							console.info("[26.3-offline] OGVP-V4 lazy audio decoder ready (" + (ogvp ? ogvp.count : 0) + " sounds, " + Math.round(performance.now() - sfxT0) + "ms)");
+							return ogvp;
+						})().catch(function (err) {
+							console.error("[26.3-offline] OGVP-V4 audio decoder failed", err);
+							return null;
+						});
+					}
+					return ogvpPromise;
+				};
 			} else if (sfxEl) {
 				removeEl(sfxEl);
+				sfxEl = null;
 			}
 			window.__minecraftAssetsBinRaw = assets;
 			window.__minecraftWorkerAssetsRaw = assets;
 			window.__minecraftWorkerAssetsIndex = window.__minecraftAssetsIndex;
-			installObjectShim(objects, meta.objects, ogvp);
+			installObjectShim(objects, meta.objects, function () { return ogvp; }, ensureOgvp);
 			shell.mark("assets");
 
 			stage("Compiling", 45);
@@ -1045,16 +1136,17 @@ BOOT = r""""use strict";
 			shell.mark("engine");
 			window.__minecraftWebSharedModule = module;
 			window.__minecraftClientModule = module;
-			// The server worker runs this same module (the served page shares it the same way);
-			// WebWorkerTransport can reuse __minecraftWebSharedModule or transfer __minecraftWorkerServerWasm.
-			// Prepend the offline WASM-SIMD128 kernels and auto-bind hook so server and gen workers get self.__mcWebSimd too.
+			// The server worker shares __minecraftWebSharedModule; only retain raw wasm bytes if ?splitwasm is requested.
 			var simdBindHook = "\n;(function(){var G=typeof globalThis!=='undefined'?globalThis:self;"
 				+ "var T=G.TeaVM&&G.TeaVM.wasmGC;if(T&&T.load&&!T.__mcWebSimdHook){T.__mcWebSimdHook=1;"
 				+ "var origLoad=T.load;T.load=function(){return Promise.resolve(origLoad.apply(this,arguments)).then(function(inst){"
 				+ "try{var s=G.__mcWebSimd||G.__twitSimd;var m=G.__teavmMemory||(inst&&inst.exports&&inst.exports['teavm.memory']);"
 				+ "if(s&&m){s.bind(m);}}catch(e){}return inst;});};}})();";
 			window.__minecraftWorkerServerRuntime = simdSrc ? (simdSrc + "\n" + runtime + simdBindHook) : runtime;
-			window.__minecraftWorkerServerWasm = wasm;
+			if (/[?&]splitwasm(?:[=&]|$)/.test(location.search || "")) {
+				window.__minecraftWorkerServerWasm = wasm;
+			}
+			wasm = null;
 			window.__minecraftServerModuleUrl = "embedded:";
 			var compile = WebAssembly.compile;
 			WebAssembly.compile = function (src, opts) {
@@ -1073,6 +1165,7 @@ BOOT = r""""use strict";
 			fitCanvas();
 			shell.engineStarting();
 			teavm.exports.main([]);
+			if (ensureOgvp) { setTimeout(function () { ensureOgvp(); }, 0); }
 			seedShaderPacks(shaderPacks, meta.shaderpacks);
 			shaderPacks = null;
 		} catch (error) {
@@ -1344,7 +1437,16 @@ def build_archive(sounds_mode, xz_preset, xz_extreme, zig, shaderpacks_dir=None,
     for entry_key, filename in PACKED_SCRIPTS:
         script_path = os.path.join(SRC, filename)
         if os.path.isfile(script_path):
-            rest_entries[entry_key] = read(script_path)
+            if entry_key == "js_mesh":
+                mesh_src = text(script_path)
+                mesh_src, mesh_subs = MESH_WORKER_RE.subn(
+                    'new Worker(window.__minecraftWebMeshWorkerUrl || new URL("minecraft-web-mesh-worker.js", location.href))',
+                    mesh_src)
+                if mesh_subs != 1:
+                    raise ValueError("minecraft-web-mesh.js no longer spawns its worker the expected way")
+                rest_entries[entry_key] = mesh_src.encode("utf-8")
+            else:
+                rest_entries[entry_key] = read(script_path)
     wgsl_wasm_path = os.path.join(wasm_dir, "minecraft_web_wgsl.wasm")
     if os.path.isfile(wgsl_wasm_path):
         rest_entries["wgsl_wasm"] = read(wgsl_wasm_path)
@@ -1394,6 +1496,24 @@ def build_archive(sounds_mode, xz_preset, xz_extreme, zig, shaderpacks_dir=None,
         res["sfx_packed"] = ogvp_audio
     return res
 
+_MINIFY_CACHE = {}
+
+def _minify_css(css):
+    if "</style" in css.lower() or "]]>" in css:
+        return css
+    key = ("css", hashlib.sha256(css.encode("utf-8")).hexdigest())
+    if key in _MINIFY_CACHE:
+        return _MINIFY_CACHE[key]
+    out = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    out = re.sub(r"\s+", " ", out)
+    out = re.sub(r"\s*([{};,])\s*", r"\1", out)
+    out = re.sub(r":\s+", ":", out)
+    out = out.replace(";}", "}").strip()
+    if not out or "</style" in out.lower() or "]]>" in out:
+        out = css
+    _MINIFY_CACHE[key] = out
+    return out
+
 def _minify_net_js(source):
     node_bin = shutil.which("node")
     uglify_bin = os.path.join(REPO, "build", "teavm", "source", "core", "node_modules", "uglify-js", "bin", "uglifyjs")
@@ -1421,6 +1541,44 @@ def _minify_net_js(source):
     except (OSError, subprocess.SubprocessError):
         return source
 
+def _minify_inline_js(source):
+    key = ("js", hashlib.sha256(source.encode("utf-8")).hexdigest())
+    if key in _MINIFY_CACHE:
+        return _MINIFY_CACHE[key]
+    minified = _minify_net_js(source)
+    if minified is source and "`" not in source:
+        # Zero-dependency fallback: strip full-line // comments, blank lines, and indentation.
+        lines = []
+        for raw_line in source.replace("\r\n", "\n").split("\n"):
+            s = raw_line.strip()
+            if not s or s.startswith("//"):
+                continue
+            lines.append(s)
+        cand = "\n".join(lines)
+        if cand and len(cand) < len(source) and not re.search(r"</script|<!--|\]\]>", cand, re.I):
+            node_bin = shutil.which("node")
+            if node_bin:
+                try:
+                    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+                        tf.write(cand)
+                        tf_path = tf.name
+                    try:
+                        chk = subprocess.run([node_bin, "--check", tf_path],
+                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+                        if chk.returncode == 0:
+                            minified = cand
+                    finally:
+                        try:
+                            os.unlink(tf_path)
+                        except OSError:
+                            pass
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            else:
+                minified = cand
+    _MINIFY_CACHE[key] = minified
+    return minified
+
 def _resolve_net_js(relays_file=None, auto_relays=True):
     staged_path = os.path.join(SRC, "minecraft-web-net.js")
     tpl_path = os.path.join(REPO, "target_teavm_263", "wasm-gc", "minecraft-web-net.js")
@@ -1432,7 +1590,7 @@ def _resolve_net_js(relays_file=None, auto_relays=True):
             raise ValueError("no relays found in %s" % relays_file)
         patched = encode_relays.patch_source(text(tpl_path).replace("\r\n", "\n"), entries)
         print("relays: %d built-in (obfuscated from %s)" % (len(entries), relays_file), flush=True)
-        return _minify_net_js(patched)
+        return _minify_inline_js(patched)
     staged = text(staged_path)
     if encode_relays.has_baked_relays(staged):
         return staged
@@ -1442,23 +1600,14 @@ def _resolve_net_js(relays_file=None, auto_relays=True):
         if entries:
             patched = encode_relays.patch_source(text(tpl_path).replace("\r\n", "\n"), entries)
             print("relays: %d built-in (obfuscated from relays.local.txt)" % len(entries), flush=True)
-            return _minify_net_js(patched)
+            return _minify_inline_js(patched)
     print("NOTE: offline bundle has 0 built-in relays (add relays.local.txt or pass --relays <file>)", flush=True)
     return staged
 
 def page_parts(relays_file=None, auto_relays=True):
-    mesh = text(os.path.join(SRC, "minecraft-web-mesh.js"))
-    mesh_re = re.compile(r'new Worker\(\s*new URL\(\s*["\']minecraft-web-mesh-worker\.js["\']\s*,\s*location\.href\s*\)\s*\)')
-    mesh, mesh_subs = mesh_re.subn(
-        'new Worker(window.__minecraftWebMeshWorkerUrl || new URL("minecraft-web-mesh-worker.js", location.href))',
-        mesh)
-    if mesh_subs != 1:
-        raise ValueError("minecraft-web-mesh.js no longer spawns its worker the expected way")
     scripts = [("minecraft_xz_loader.js", text(os.path.join(REPO, "scripts", "minecraft_xz_loader.js")))]
     for name in PAGE_SCRIPTS:
-        if name == "minecraft-web-mesh.js":
-            body = mesh
-        elif name == "minecraft-web-net.js":
+        if name == "minecraft-web-net.js":
             body = _resolve_net_js(relays_file=relays_file, auto_relays=auto_relays)
         else:
             body = text(os.path.join(SRC, name))
@@ -1514,6 +1663,7 @@ def render(fmt, parts, archive, variant, html_encoding="b122"):
     cache_key = "%s_%s_%s" % (wasm_sha[:32], rest_sha, variant) if rest_sha else "%s_%s" % (wasm_sha, variant)
 
     def script(source, name, attrs=""):
+        source = _minify_inline_js(source)
         if use_win1252:
             source = _js_escape_non_ascii(source)
         body = cdata("\n" + source + "\n") if xml else "\n" + html_raw(source, name) + "\n"
@@ -1536,7 +1686,7 @@ def render(fmt, parts, archive, variant, html_encoding="b122"):
             body = cdata(payload) if xml else payload
         return '<script type="application/octet-stream" id="%s"%s>%s</script>' % (sid, enc_attr, body)
 
-    css = parts["css"]
+    css = _minify_css(parts["css"])
     if "</style" in css:
         raise ValueError("minecraft-web.css contains </style")
     if use_win1252:

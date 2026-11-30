@@ -106,9 +106,18 @@ public final class WebLang {
 	}
 
 	private static @Nullable LangIndexJs fetch() {
+		String prefetched = consumePrefetchedIndex();
+		if (prefetched != null) {
+			return parse(prefetched);
+		}
 		XMLHttpRequest xhr = WebPackResources.getSync(INDEX, false);
 		return xhr == null ? null : parse(xhr.getResponseText());
 	}
+
+	@JSBody(params = {}, script = "var t = globalThis.__minecraftLangIndexText;"
+		+ "if (typeof t === 'string') { globalThis.__minecraftLangIndexText = undefined; return t; }"
+		+ "return null;")
+	private static native @Nullable String consumePrefetchedIndex();
 
 	private interface LangIndexJs extends JSObject {
 		@JSProperty

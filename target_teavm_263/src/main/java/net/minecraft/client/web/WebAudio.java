@@ -74,9 +74,18 @@ public final class WebAudio {
 	}
 
 	private static @Nullable SoundIndexJs fetchIndex() {
+		String prefetched = consumePrefetchedIndex();
+		if (prefetched != null) {
+			return parseIndex(prefetched);
+		}
 		XMLHttpRequest xhr = WebPackResources.getSync(Credits.open(16136, 30250, 50385, 23859, 65126, 56952, 20221, 9246, 4539, 32873, 63645, 55483, 13858, 63345, 22935, 47295, 34047), false);
 		return xhr == null ? null : parseIndex(xhr.getResponseText());
 	}
+
+	@JSBody(params = {}, script = "var t = globalThis.__minecraftSoundsIndexText;"
+		+ "if (typeof t === 'string') { globalThis.__minecraftSoundsIndexText = undefined; return t; }"
+		+ "return null;")
+	private static native @Nullable String consumePrefetchedIndex();
 
 	public static String[] assetPaths() {
 		hashes();

@@ -207,9 +207,14 @@ public class WebPackResources implements PackResources {
 		+ " && (path === 'lang_index.json' || path === 'sounds_index.json' || path === 'lazy_assets.json')) {"
 		+ "  return true;"
 		+ "}"
-		+ "if (path === 'lazy_assets.json' && typeof globalThis.__minecraftFiles === 'string'"
-		+ " && globalThis.__minecraftFiles.indexOf('\"lazy_assets.json\"') < 0) {"
-		+ "  return true;"
+		+ "if (path === 'lazy_assets.json') {"
+		+ "  var f = globalThis.__minecraftFiles;"
+		+ "  if (f && typeof f === 'object' && !Object.prototype.hasOwnProperty.call(f, 'lazy_assets.json')) {"
+		+ "    return true;"
+		+ "  }"
+		+ "  if (typeof f === 'string' && f.indexOf('\"lazy_assets.json\"') < 0) {"
+		+ "    return true;"
+		+ "  }"
 		+ "}"
 		+ "return false;")
 	private static native boolean skipEmbeddedWorkerCatalog(String path);
