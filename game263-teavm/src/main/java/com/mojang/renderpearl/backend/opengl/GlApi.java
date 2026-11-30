@@ -509,6 +509,14 @@ public final class GlApi {
 		unpackImageHeightShadow = -1;
 		java.util.Arrays.fill(bufferSizes, 0);
 		java.util.Arrays.fill(shadowValidEnd, 0);
+		java.util.Arrays.fill(bufferWriteGen, 0);
+		java.util.Arrays.fill(texBufSource, 0);
+		java.util.Arrays.fill(texBufGen, 0);
+		java.util.Arrays.fill(texBufFmt, 0);
+		java.util.Arrays.fill(texBufSize, 0);
+		java.util.Arrays.fill(texBufW, 0);
+		java.util.Arrays.fill(texBufH, 0);
+		cachedMaxTextureSize = 0;
 		java.util.Arrays.fill(elementBuffers, false);
 		java.util.Arrays.fill(shaderTerrainVertexSource, null);
 		java.util.Arrays.fill(programVertexShader, 0);
@@ -1139,6 +1147,18 @@ public final class GlApi {
 
 	private static int[] shadowValidEnd = new int[64];
 	private static int[] bufferSizes = new int[64];
+	private static int[] bufferWriteGen = new int[64];
+	private static int nextBufferWriteGen = 1;
+
+	private static void bumpBufferWriteGen(final int buffer) {
+		if (buffer <= 0) {
+			return;
+		}
+		if (buffer >= bufferWriteGen.length) {
+			bufferWriteGen = java.util.Arrays.copyOf(bufferWriteGen, Math.max(buffer + 1, bufferWriteGen.length * 2));
+		}
+		bufferWriteGen[buffer] = ++nextBufferWriteGen;
+	}
 
 	private static void setBufferSize(final int buffer, final int size) {
 		if (buffer >= bufferSizes.length) {
@@ -1152,6 +1172,7 @@ public final class GlApi {
 		if (buffer >= 0 && buffer < shadowValidEnd.length) {
 			shadowValidEnd[buffer] = 0;
 		}
+		bumpBufferWriteGen(buffer);
 	}
 
 	private static void markShadowValid(final int buffer, final long end) {
@@ -1278,8 +1299,9 @@ public final class GlApi {
 			}
 			int lo = flush.position(), hi = flush.limit();
 			bufferSubData(target, (int)m.offset + lo, flush);
+			int buffer = boundBuffer(target);
+			bumpBufferWriteGen(buffer);
 			if (m.fakeAddr == 0L) {
-				int buffer = boundBuffer(target);
 				int valid = buffer < shadowValidEnd.length ? shadowValidEnd[buffer] : 0;
 				markShadowValid(buffer, m.offset != 0L ? 0L : lo <= valid ? Math.max(valid, hi) : valid);
 			}
@@ -1299,6 +1321,7 @@ public final class GlApi {
 			ByteBuffer flush = m.shadow.duplicate();
 			flush.position((int)offset).limit((int)(offset + length));
 			bufferSubData(target, (int)(m.offset + offset), flush);
+			bumpBufferWriteGen(boundBuffer(target));
 		}
 	}
 
@@ -1339,6 +1362,7 @@ public final class GlApi {
 	public static int glGenTextures() {
 		int texture = register(textures, gl.createTexture());
 		forgetMipRange(texture);
+		forgetTexBuf(texture);
 		return texture;
 	}
 	public static void glDeleteTextures(int texture) {
@@ -1346,6 +1370,7 @@ public final class GlApi {
 			gl.deleteTexture(textures.get(texture));
 			textures.set(texture, null);
 			forgetMipRange(texture);
+			forgetTexBuf(texture);
 			for (int i = 0; i < boundTexture2D.length; i++) {
 				if (boundTexture2D[i] == texture) {
 					boundTexture2D[i] = 0;
@@ -1472,6 +1497,9 @@ public final class GlApi {
 	private static native void jsTexStorage2D(WebGL2RenderingContext gl, int target, int levels, int internalFormat, int width, int height);
 
 	public static void glTexStorage2D(int target, int levels, int internalFormat, int width, int height) {
+		if (target == 3553 && activeUnit >= 0 && activeUnit < TEXTURE_UNITS) {
+			forgetTexBuf(boundTexture2D[activeUnit]);
+		}
 		jsTexStorage2D(gl, target, levels, internalFormat, width, height);
 		if (DEBUG_GL_ERRORS) probe("glTexStorage2D(" + width + "x" + height + ", levels=" + levels + ", internal=" + internalFormat + ")");
 	}
@@ -1522,6 +1550,9 @@ public final class GlApi {
 			proxyProbeWidth = width;
 			return;
 		}
+		if (target == 3553 && activeUnit >= 0 && activeUnit < TEXTURE_UNITS) {
+			forgetTexBuf(boundTexture2D[activeUnit]);
+		}
 		if (pixels != null) {
 			long addr = org.lwjgl.system.MemoryUtil.memLinearAddress(pixels);
 			if (addr >= 0L && isAlignedForGlType(addr, type)
@@ -1563,6 +1594,38 @@ public final class GlApi {
 	public static void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, IntBuffer pixels) {
 		throw unsupported("glTexSubImage2D(IntBuffer)");
 	}
+
+	private static int cachedMaxTextureSize;
+	private static int[] texBufSource = new int[64];
+	private static int[] texBufGen = new int[64];
+	private static int[] texBufFmt = new int[64];
+	private static int[] texBufSize = new int[64];
+	private static int[] texBufW = new int[64];
+	private static int[] texBufH = new int[64];
+
+	private static void forgetTexBuf(final int texture) {
+		if (texture > 0 && texture < texBufSource.length) {
+			texBufSource[texture] = 0;
+			texBufW[texture] = 0;
+			texBufH[texture] = 0;
+		}
+	}
+
+	private static void ensureTexBufCap(final int texture) {
+		if (texture >= texBufSource.length) {
+			int cap = Math.max(texture + 1, texBufSource.length * 2);
+			texBufSource = java.util.Arrays.copyOf(texBufSource, cap);
+			texBufGen = java.util.Arrays.copyOf(texBufGen, cap);
+			texBufFmt = java.util.Arrays.copyOf(texBufFmt, cap);
+			texBufSize = java.util.Arrays.copyOf(texBufSize, cap);
+			texBufW = java.util.Arrays.copyOf(texBufW, cap);
+			texBufH = java.util.Arrays.copyOf(texBufH, cap);
+		}
+	}
+
+	@JSBody(params = {"dst", "src"}, script = "dst.set(src, 0);")
+	private static native void jsCopyI8(Int8Array dst, Int8Array src);
+
 	public static void glTexBuffer(int target, int internalformat, int buffer) {
 		if (target != 35882 || internalformat != 33329) {
 			throw unsupported("texture buffer format 0x" + Integer.toHexString(internalformat));
@@ -1571,30 +1634,103 @@ public final class GlApi {
 		if (size <= 0) {
 			throw new IllegalStateException("Texture buffer has no storage");
 		}
-		int maxWidth = glGetInteger(3379);
+		int tex = (activeUnit >= 0 && activeUnit < TEXTURE_UNITS) ? boundTexture2D[activeUnit] : 0;
+		int gen = (buffer > 0 && buffer < bufferWriteGen.length) ? bufferWriteGen[buffer] : 0;
+		if (tex > 0 && tex < texBufSource.length
+			&& texBufSource[tex] == buffer
+			&& texBufGen[tex] == gen
+			&& texBufFmt[tex] == internalformat
+			&& texBufSize[tex] == size) {
+			churnBindSkipped++;
+			return;
+		}
+
+		int maxWidth = cachedMaxTextureSize;
+		if (maxWidth <= 0) {
+			maxWidth = glGetInteger(3379);
+			cachedMaxTextureSize = maxWidth;
+		}
 		int width = Math.min(size, maxWidth);
 		int height = (size + width - 1) / width;
 		if (height > maxWidth) {
 			throw unsupported("texture buffer larger than WebGL2 2D texture capacity");
 		}
 
-		Int8Array source = Int8Array.create(size);
-		int restore = boundBuffer(36662);
-		gl.bindBuffer(36662, buffers.get(buffer));
-		gl.getBufferSubData(36662, 0, source);
-		gl.bindBuffer(36662, restore == 0 ? null : buffers.get(restore));
-		Int8Array pixels = source;
-		if (width * height != size) {
-			pixels = Int8Array.create(width * height);
-			for (int i = 0; i < size; i++) {
-				pixels.set(i, source.get(i));
+		int restorePbo = boundBuffer(35052);
+		if (restorePbo != 0) {
+			gl.bindBuffer(35052, null);
+		}
+		glPixelStorei(3314, 0);
+		glPixelStorei(3315, 0);
+		glPixelStorei(3316, 0);
+		glPixelStorei(3317, 1);
+
+		boolean sameDims = tex > 0 && tex < texBufW.length
+			&& texBufW[tex] == width
+			&& texBufH[tex] == height
+			&& texBufFmt[tex] == internalformat;
+		if (!sameDims) {
+			gl.texParameteri(3553, 10241, 9728);
+			gl.texParameteri(3553, 10240, 9728);
+			gl.texParameteri(3553, 10242, 33071);
+			gl.texParameteri(3553, 10243, 33071);
+		}
+
+		boolean uploaded = false;
+		ByteBuffer shadow = buffer < bufferShadows.length ? bufferShadows[buffer] : null;
+		int validEnd = buffer < shadowValidEnd.length ? shadowValidEnd[buffer] : 0;
+		if (shadow != null && validEnd >= size) {
+			long addr = org.lwjgl.system.MemoryUtil.memLinearAddress(shadow);
+			if (addr >= 0L) {
+				int fullRows = size / width;
+				int rem = size - fullRows * width;
+				if (rem == 0) {
+					uploaded = sameDims
+						? jsTexSubImage2DLinear(gl, 3553, 0, 0, 0, width, height, 36244, 5120, (int) addr)
+						: jsTexImage2DLinear(gl, 3553, 0, 33329, width, height, 0, 36244, 5120, (int) addr);
+				} else {
+					if (!sameDims) {
+						gl.texImage2D(3553, 0, 33329, width, height, 0, 36244, 5120, (org.teavm.jso.typedarrays.ArrayBufferView) null);
+					}
+					boolean ok = fullRows == 0 || jsTexSubImage2DLinear(gl, 3553, 0, 0, 0, width, fullRows, 36244, 5120, (int) addr);
+					if (ok) {
+						ok = jsTexSubImage2DLinear(gl, 3553, 0, 0, fullRows, rem, 1, 36244, 5120, (int) (addr + (long) fullRows * width));
+					}
+					uploaded = ok;
+				}
+				if (uploaded) {
+					churnViewUploads++;
+				}
 			}
 		}
-		gl.texParameteri(3553, 10241, 9728);
-		gl.texParameteri(3553, 10240, 9728);
-		gl.texParameteri(3553, 10242, 33071);
-		gl.texParameteri(3553, 10243, 33071);
-		gl.texImage2D(3553, 0, 33329, width, height, 0, 36244, 5120, pixels);
+
+		if (!uploaded) {
+			Int8Array source = Int8Array.create(size);
+			int restore = boundBuffer(36662);
+			gl.bindBuffer(36662, buffers.get(buffer));
+			gl.getBufferSubData(36662, 0, source);
+			gl.bindBuffer(36662, restore == 0 ? null : buffers.get(restore));
+			Int8Array pixels = source;
+			if (width * height != size) {
+				pixels = Int8Array.create(width * height);
+				jsCopyI8(pixels, source);
+			}
+			gl.texImage2D(3553, 0, 33329, width, height, 0, 36244, 5120, pixels);
+		}
+
+		if (restorePbo != 0) {
+			gl.bindBuffer(35052, buffers.get(restorePbo));
+		}
+
+		if (tex > 0) {
+			ensureTexBufCap(tex);
+			texBufSource[tex] = buffer;
+			texBufGen[tex] = gen;
+			texBufFmt[tex] = internalformat;
+			texBufSize[tex] = size;
+			texBufW[tex] = width;
+			texBufH[tex] = height;
+		}
 	}
 	public static void glReadPixels(int x, int y, int width, int height, int format, int type, ByteBuffer pixels) {
 		if (type != 5121) {

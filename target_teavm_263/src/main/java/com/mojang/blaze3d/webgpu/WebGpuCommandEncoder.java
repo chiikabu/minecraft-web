@@ -259,6 +259,7 @@ final class WebGpuCommandEncoder implements CommandEncoderBackend {
 			System.arraycopy(bytes, off, r.block().shadow, r.offset(), len);
 		}
 		WebGpuNatives.copyBuffer(r.block().handle, r.offset(), buf.handle, offset, len);
+		buf.stagedFrame = frameIndex;
 		copiesThisFrame++;
 	}
 
@@ -267,6 +268,7 @@ final class WebGpuCommandEncoder implements CommandEncoderBackend {
 		long dst = r.block().cpu + r.offset();
 		MemoryUtil.memCopy(addr, dst, len);
 		WebGpuNatives.copyBuffer(r.block().handle, r.offset(), buf.handle, offset, len);
+		buf.stagedFrame = frameIndex;
 		copiesThisFrame++;
 	}
 

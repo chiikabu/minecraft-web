@@ -414,6 +414,7 @@ public final class WebWorkerServer extends MinecraftServer {
 		if (server != null) {
 			server.halt(false);
 		}
+		net.minecraft.server.Web263SpawnBiomes.clear();
 		WebSimdKernels.releaseTransientArenas();
 		discardPrewarm();
 		startPrewarm();

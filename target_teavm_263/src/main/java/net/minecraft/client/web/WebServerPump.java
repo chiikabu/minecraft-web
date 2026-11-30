@@ -84,6 +84,7 @@ public final class WebServerPump implements MinecraftServer.ServerLoopHost {
 
 	@Override
 	public void halted(final MinecraftServer haltedServer) {
+		net.minecraft.server.Web263SpawnBiomes.clear();
 		if (server == haltedServer) {
 			server = null;
 			holdStart = 0L;

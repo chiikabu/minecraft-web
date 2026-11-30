@@ -631,7 +631,7 @@ final class WebGpuDevice implements GpuDeviceBackend {
 			off = 0;
 		}
 		WebGpuCommandEncoder enc = current == null ? null : current.encoder;
-		if (enc != null && enc.frameHasGpuWork() && !enc.passOpen() && buf.owned) {
+		if (enc != null && !enc.passOpen() && buf.owned && (buf.lastReadFrame == enc.frameIndex || buf.stagedFrame == enc.frameIndex)) {
 			enc.stagedWrite(buf, start, bytes, off, n);
 		} else {
 			WebGpuNatives.writeBuffer(buf.handle, start, toJs(bytes, off, n));
@@ -691,7 +691,7 @@ final class WebGpuDevice implements GpuDeviceBackend {
 			return;
 		}
 		WebGpuCommandEncoder enc = current == null ? null : current.encoder;
-		if (enc != null && enc.frameHasGpuWork() && !enc.passOpen() && buf.owned) {
+		if (enc != null && !enc.passOpen() && buf.owned && (buf.lastReadFrame == enc.frameIndex || buf.stagedFrame == enc.frameIndex)) {
 			enc.stagedWriteLinear(buf, start, addr, len);
 		} else {
 			WebGpuNatives.writeBufferMem(buf.handle, start, (int) addr, len);

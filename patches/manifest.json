@@ -584,7 +584,7 @@
         {
           "path": "port263/java/net/minecraft/client/Minecraft.java",
           "edits": "port263/net/minecraft/client/Minecraft.json",
-          "sha256": "58d134ef278facb23acae4dae915268699994b87a577d6bd9fc33ea41fe5b85b"
+          "sha256": "9f52962470e1f43f0bd58446e2fe6856c838905f1da5058224c8da085b865e0f"
         }
       ]
     },
@@ -979,7 +979,7 @@
         {
           "path": "port263/java/net/minecraft/client/gui/screens/worldselection/CreateWorldScreen.java",
           "edits": "port263/net/minecraft/client/gui/screens/worldselection/CreateWorldScreen.json",
-          "sha256": "2d533c4dabaaf887d918ea00a22c52f54276696507683f73c83ea03d7f364ec8"
+          "sha256": "9ecbc81f7eb6cf907084cbf0bcd4262cae46eb6f4a8ebff3035456b52fc0d864"
         }
       ]
     },
@@ -1227,12 +1227,12 @@
         {
           "path": "port263/java/net/minecraft/client/renderer/LevelRenderer.java",
           "edits": "port263/net/minecraft/client/renderer/LevelRenderer.json",
-          "sha256": "e9399efa5c7e42b11880becc173844a658253d66a3dc4a2fb304656e2973f5cd"
+          "sha256": "c21fb437924b94fab1355215568acc405f0fbcdfc45a66a77e3f3084d1b6b62b"
         },
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/renderer/LevelRenderer.java",
           "edits": "twins/net/minecraft/client/renderer/LevelRenderer.json",
-          "sha256": "87a96ffe8615b6a10061e6e498c3dd98c8af6f0acc10af3e2c73d48c603ba253"
+          "sha256": "4410de4ab3e829df7fbc93c5dd09b0309a4db90b82902ac85556efa89f119a2f"
         }
       ]
     },
@@ -1320,7 +1320,7 @@
         {
           "path": "port263/java/net/minecraft/client/renderer/WeatherEffectRenderer.java",
           "edits": "port263/net/minecraft/client/renderer/WeatherEffectRenderer.json",
-          "sha256": "c0490c02665de0e57e63881e8e9e5ab77f5bc3ba3233cb0d108a934571a152b6"
+          "sha256": "4cc5957cf1b9c0b75fdaf3915d7f571dc019945a6fbb86be5c5c46cfe8b5fb99"
         }
       ]
     },
