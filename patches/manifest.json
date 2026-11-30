@@ -774,7 +774,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/renderer/GameRenderer.java",
           "edits": "twins/net/minecraft/client/renderer/GameRenderer.json",
-          "sha256": "2e1ae7d9814dbb2d29e9cfa603128cfcd8154284051777d4218106ae3382f266"
+          "sha256": "9e3f1e0eaeca1ccad8a9558506afd3ca3e0340508b2b4dcf0754a8cef631315a"
         }
       ]
     },
@@ -789,7 +789,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/renderer/LevelRenderer.java",
           "edits": "twins/net/minecraft/client/renderer/LevelRenderer.json",
-          "sha256": "f61987cf791e0bbe623c352297da23d6e5013f8fa6a947c3f185a8bcdeba93b3"
+          "sha256": "0db83b439fa1cd301af2fb1df9317a9be7f0b41fbf8e6cc5e451a07157949801"
         }
       ]
     },
@@ -979,7 +979,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/renderer/extract/LevelExtractor.java",
           "edits": "twins/net/minecraft/client/renderer/extract/LevelExtractor.json",
-          "sha256": "1063703fc099868189526d9673925c9101f83d5d33933ea7997af5e38cf4db6f"
+          "sha256": "b6328d85074642ead4b79ff44d621fb4a026f24308f6634c440b128be046bd17"
         }
       ]
     },

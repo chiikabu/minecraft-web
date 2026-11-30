@@ -21,6 +21,9 @@
     };
     root.__minecraftFetchThenCache = api.fetchThenCache;
     root.__minecraftPruneStore = api.prune;
+    root.__minecraftHasCacheHints = api.hasHints;
+    root.__minecraftAddCacheHint = api.addHint;
+    root.__minecraftRemoveCacheHint = api.removeHint;
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
@@ -274,5 +277,30 @@
     }).catch(function () {});
   }
 
-  return { idbBackendMulti: idbBackendMulti, fetchThenCache: fetchThenCache, prune: prune };
+  function storeHasHints(store, keys) {
+    if (!store || !store._hintKey) { return true; }
+    var h = readHints(store._hintKey);
+    if (h === null) { return true; }
+    for (var i = 0; i < keys.length; i++) {
+      if (!h[keys[i]]) { return false; }
+    }
+    return true;
+  }
+
+  function storeAddHint(store, key) {
+    if (store && store._hintKey) { addHint(store._hintKey, key); }
+  }
+
+  function storeRemoveHint(store, key) {
+    if (store && store._hintKey) { removeHint(store._hintKey, key); }
+  }
+
+  return {
+    idbBackendMulti: idbBackendMulti,
+    fetchThenCache: fetchThenCache,
+    prune: prune,
+    hasHints: storeHasHints,
+    addHint: storeAddHint,
+    removeHint: storeRemoveHint
+  };
 });

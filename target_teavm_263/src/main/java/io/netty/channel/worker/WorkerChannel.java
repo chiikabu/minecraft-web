@@ -165,6 +165,7 @@ public class WorkerChannel extends AbstractChannel {
 
 	@Override
 	protected void doClose() {
+		WorkerChannelRegistry.onClientClosed(this);
 		ByteBuf buf;
 		while ((buf = this.outbound.poll()) != null) {
 			ReferenceCountUtil.release(buf);

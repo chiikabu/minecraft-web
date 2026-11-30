@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -294,8 +295,14 @@ public final class WebMods {
 			WebMods::reloadNow,
 			WebMods::triggerRebuild);
 		loadPersistedState();
-		scanStorage();
-		activateEnabledMods(false);
+		Map<String, byte[]> preloaded = new HashMap<>();
+		try {
+			scanStorage(preloaded);
+			activateEnabledMods(false, preloaded);
+		} finally {
+			preloaded.clear();
+			ModJarInspector.clearUnzipCache();
+		}
 		refreshJvmHookFlags();
 		net.minecraft.client.Camera.webFovModifier = fov -> applyFovModifier((float) fov);
 		jsProbeBuilderStatus();
@@ -442,7 +449,18 @@ public final class WebMods {
 		SoundManager.webSoundPlayHook = hasJvmSoundPlayHooks ? WebMods::onSoundPlay : null;
 		jsSetDrivesMouse(driveMouseBtn || hasJvmScrollHooks);
 		jsSetDrivesKey(hasJvmKeyHooks);
-		jsSetLiveStateAutoSync(hasActiveJsMods || hasActiveJvmMods);
+		boolean anyActiveMods = hasActiveJsMods || hasActiveJvmMods;
+		jsSetLiveStateAutoSync(anyActiveMods);
+		if (!anyActiveMods) {
+			liveStateStringsInit = false;
+			lastPlayer = null;
+			lastScreen = null;
+			lastDimension = null;
+			lastMainItem = null;
+			lastOffItem = null;
+			lastGameType = null;
+			lastUser = null;
+		}
 	}
 
 	/**
@@ -993,15 +1011,19 @@ public final class WebMods {
 
 	/** Quick check for {@code WebPacks} drag-and-drop routing. */
 	public static boolean looksLikeMod(final String filename, final byte[] bytes) {
-		if (ModJarInspector.looksLikeMod(filename, bytes)) {
-			return true;
+		try {
+			if (ModJarInspector.looksLikeMod(filename, bytes)) {
+				return true;
+			}
+			Minecraft mc = Minecraft.getInstance();
+			if (mc != null && mc.gui != null && mc.gui.screen() instanceof ModsScreen) {
+				ModJarInspector.ModInfo info = ModJarInspector.inspect(filename, bytes);
+				return info.kind == ModJarInspector.ModKind.DATA_ASSET_MOD;
+			}
+			return false;
+		} finally {
+			ModJarInspector.clearUnzipCache();
 		}
-		Minecraft mc = Minecraft.getInstance();
-		if (mc != null && mc.gui != null && mc.gui.screen() instanceof ModsScreen) {
-			ModJarInspector.ModInfo info = ModJarInspector.inspect(filename, bytes);
-			return info.kind == ModJarInspector.ModKind.DATA_ASSET_MOD;
-		}
-		return false;
 	}
 
 	/** Open the native file picker for {@code .js}, {@code .mcmod.zip}, and {@code .jar} mods. */
@@ -1310,6 +1332,7 @@ public final class WebMods {
 			batchSavesDirty = true;
 			batchNotifyDirty = true;
 		} else {
+			ModJarInspector.clearUnzipCache();
 			savePersistedState();
 			WebSaves.flush();
 			notifyChanged();
@@ -1427,7 +1450,12 @@ public final class WebMods {
 			status = "Could not read " + filename + " from browser storage.";
 			return status;
 		}
-		String result = extractModPacksInternal(mod, bytes, true);
+		String result;
+		try {
+			result = extractModPacksInternal(mod, bytes, true);
+		} finally {
+			ModJarInspector.clearUnzipCache();
+		}
 		WebSaves.flush();
 		status = mod.info.name + ": " + result;
 		toast("Extracted mod pack", mod.info.name + ": " + result);
@@ -1789,6 +1817,10 @@ public final class WebMods {
 	}
 
 	private static void scanStorage() {
+		scanStorage(null);
+	}
+
+	private static void scanStorage(final Map<String, byte[]> enabledBytesOut) {
 		scanned = true;
 		mods.clear();
 		WebSaves.mkdirs(DIR);
@@ -1797,65 +1829,74 @@ public final class WebMods {
 		if (names == null) {
 			return;
 		}
-		for (String name : names) {
-			if (name.equals("state.txt") || name.equals("datapacks")) {
-				continue;
-			}
-			if (!ModJarInspector.looksLikeModFilename(name) && !name.toLowerCase(Locale.ROOT).endsWith(".zip")) {
-				continue;
-			}
-			byte[] bytes = WebSaves.readFile(DIR + "/" + name);
-			if (bytes == null) {
-				continue;
-			}
-			ModJarInspector.ModInfo info = ModJarInspector.inspect(name, bytes);
-			boolean enabled = (info.canRunInBrowser() || info.kind == ModJarInspector.ModKind.FABRIC_NEEDS_BAKE)
-				&& !disabledFiles.contains(name);
-			InstalledMod mod = new InstalledMod(name, info, bytes.length, enabled);
-			String rpName = resourcePackFileName(name);
-			String legacyRpName = legacyResourcePackFileName(name);
-			File rpFile = new File(RESOURCEPACKS_DIR + "/" + rpName);
-			File legacyRpFile = new File(RESOURCEPACKS_DIR + "/" + legacyRpName);
-			if (rpFile.exists()) {
-				mod.extractedResourcePack = rpName;
-				if (legacyRpFile.exists()) {
-					legacyRpFile.delete();
-					removeResourcePackFromRepo("file/" + legacyRpName);
+		try {
+			for (String name : names) {
+				if (name.equals("state.txt") || name.equals("datapacks")) {
+					continue;
 				}
-			} else if (legacyRpFile.exists()) {
-				// Migrate legacy visible mod_*_assets.zip to hidden __mcweb_mod_*_assets.zip
-				byte[] legacyBytes = WebSaves.readFile(RESOURCEPACKS_DIR + "/" + legacyRpName);
-				if (legacyBytes != null && legacyBytes.length > 0) {
-					try {
-						WebSaves.mkdirs(RESOURCEPACKS_DIR);
-						WebSaves.writeFile(RESOURCEPACKS_DIR + "/" + rpName, legacyBytes);
+				if (!ModJarInspector.looksLikeModFilename(name) && !name.toLowerCase(Locale.ROOT).endsWith(".zip")) {
+					continue;
+				}
+				byte[] bytes = WebSaves.readFile(DIR + "/" + name);
+				if (bytes == null) {
+					continue;
+				}
+				ModJarInspector.ModInfo info = ModJarInspector.inspect(name, bytes);
+				boolean enabled = (info.canRunInBrowser() || info.kind == ModJarInspector.ModKind.FABRIC_NEEDS_BAKE)
+					&& !disabledFiles.contains(name);
+				InstalledMod mod = new InstalledMod(name, info, bytes.length, enabled);
+				String rpName = resourcePackFileName(name);
+				String legacyRpName = legacyResourcePackFileName(name);
+				File rpFile = new File(RESOURCEPACKS_DIR + "/" + rpName);
+				File legacyRpFile = new File(RESOURCEPACKS_DIR + "/" + legacyRpName);
+				if (rpFile.exists()) {
+					mod.extractedResourcePack = rpName;
+					if (legacyRpFile.exists()) {
 						legacyRpFile.delete();
-						mod.extractedResourcePack = rpName;
 						removeResourcePackFromRepo("file/" + legacyRpName);
-					} catch (Throwable ignored) {
+					}
+				} else if (legacyRpFile.exists()) {
+					// Migrate legacy visible mod_*_assets.zip to hidden __mcweb_mod_*_assets.zip
+					byte[] legacyBytes = WebSaves.readFile(RESOURCEPACKS_DIR + "/" + legacyRpName);
+					if (legacyBytes != null && legacyBytes.length > 0) {
+						try {
+							WebSaves.mkdirs(RESOURCEPACKS_DIR);
+							WebSaves.writeFile(RESOURCEPACKS_DIR + "/" + rpName, legacyBytes);
+							legacyRpFile.delete();
+							mod.extractedResourcePack = rpName;
+							removeResourcePackFromRepo("file/" + legacyRpName);
+						} catch (Throwable ignored) {
+							mod.extractedResourcePack = legacyRpName;
+						}
+					} else {
 						mod.extractedResourcePack = legacyRpName;
 					}
-				} else {
-					mod.extractedResourcePack = legacyRpName;
+				}
+				String dpName = dataPackFileName(name);
+				if (new File(DATAPACKS_DIR + "/" + dpName).exists()) {
+					mod.extractedDataPack = dpName;
+				}
+				mod.jsRunning = runningJsFiles.contains(name);
+				mod.jvmTranslated = runningJvmFiles.contains(name);
+				if (mod.jvmTranslated) {
+					mod.jvmClassesLoaded = jsJvmReportClassesLoaded(name);
+					mod.jvmEntrypointsRun = jsJvmReportEntrypointsRun(name);
+					mod.jvmMixinsAttached = jsJvmReportMixinsAttached(name);
+					mod.jvmMixinsUnsupported = jsJvmReportMixinsUnsupported(name);
+					mod.jvmHasUnsupportedMixins = mod.jvmMixinsUnsupported > 0;
+					mod.jvmSummary = jsJvmReportSummary(name);
+				}
+				mods.put(name, mod);
+				if (enabled && enabledBytesOut != null && info.canRunInBrowser()) {
+					enabledBytesOut.put(name, bytes);
 				}
 			}
-			String dpName = dataPackFileName(name);
-			if (new File(DATAPACKS_DIR + "/" + dpName).exists()) {
-				mod.extractedDataPack = dpName;
+			syncHasJavaModsFlag();
+		} finally {
+			if (enabledBytesOut == null) {
+				ModJarInspector.clearUnzipCache();
 			}
-			mod.jsRunning = runningJsFiles.contains(name);
-			mod.jvmTranslated = runningJvmFiles.contains(name);
-			if (mod.jvmTranslated) {
-				mod.jvmClassesLoaded = jsJvmReportClassesLoaded(name);
-				mod.jvmEntrypointsRun = jsJvmReportEntrypointsRun(name);
-				mod.jvmMixinsAttached = jsJvmReportMixinsAttached(name);
-				mod.jvmMixinsUnsupported = jsJvmReportMixinsUnsupported(name);
-				mod.jvmHasUnsupportedMixins = mod.jvmMixinsUnsupported > 0;
-				mod.jvmSummary = jsJvmReportSummary(name);
-			}
-			mods.put(name, mod);
 		}
-		syncHasJavaModsFlag();
 	}
 
 	private static void syncHasJavaModsFlag() {
@@ -1923,53 +1964,64 @@ public final class WebMods {
 	}
 
 	private static void activateEnabledMods(final boolean reloadResourcesIfChanged) {
+		activateEnabledMods(reloadResourcesIfChanged, null);
+	}
+
+	private static void activateEnabledMods(final boolean reloadResourcesIfChanged, final Map<String, byte[]> preloadedBytes) {
 		boolean resourcePacksChanged = false;
 		boolean dataPacksRefreshed = false;
 		pruneOrphanedDataPacks();
 		List<InstalledMod> ordered = new ArrayList<>(mods.values());
 		ordered.sort((a, b) -> Integer.compare(modActivationPriority(a), modActivationPriority(b)));
-		for (InstalledMod mod : ordered) {
-			if (!mod.enabled) {
-				continue;
-			}
-			byte[] bytes = WebSaves.readFile(DIR + "/" + mod.file);
-			if (bytes == null) {
-				continue;
-			}
-			if (mod.info.isJavaScript()) {
-				runJsMod(mod, bytes);
-			} else if (mod.info.kind == ModJarInspector.ModKind.DATA_ASSET_MOD) {
-				boolean hadRp = mod.extractedResourcePack != null;
-				boolean needDp = needsDataPackRefresh(mod);
-				if ((mod.info.hasAssets() && !hadRp) || needDp) {
-					extractModPacksInternal(mod, bytes, false);
-					if (mod.extractedResourcePack != null && !hadRp) {
-						resourcePacksChanged = true;
-					}
-					if (needDp) {
-						dataPacksRefreshed = true;
-					}
+		try {
+			for (InstalledMod mod : ordered) {
+				if (!mod.enabled) {
+					continue;
 				}
-			} else if (mod.canRunViaTranslator()) {
-				boolean hadRp = mod.extractedResourcePack != null;
-				boolean needDp = needsDataPackRefresh(mod);
-				if ((mod.info.hasAssets() && !hadRp) || needDp) {
-					extractModPacksInternal(mod, bytes, false);
-					if (mod.extractedResourcePack != null && !hadRp) {
-						resourcePacksChanged = true;
-					}
-					if (needDp) {
-						dataPacksRefreshed = true;
-					}
+				byte[] bytes = preloadedBytes != null ? preloadedBytes.remove(mod.file) : null;
+				if (bytes == null) {
+					bytes = WebSaves.readFile(DIR + "/" + mod.file);
 				}
-				runJavaMod(mod, bytes);
+				if (bytes == null) {
+					continue;
+				}
+				if (mod.info.isJavaScript()) {
+					runJsMod(mod, bytes);
+				} else if (mod.info.kind == ModJarInspector.ModKind.DATA_ASSET_MOD) {
+					boolean hadRp = mod.extractedResourcePack != null;
+					boolean needDp = needsDataPackRefresh(mod);
+					if ((mod.info.hasAssets() && !hadRp) || needDp) {
+						extractModPacksInternal(mod, bytes, false);
+						if (mod.extractedResourcePack != null && !hadRp) {
+							resourcePacksChanged = true;
+						}
+						if (needDp) {
+							dataPacksRefreshed = true;
+						}
+					}
+				} else if (mod.canRunViaTranslator()) {
+					boolean hadRp = mod.extractedResourcePack != null;
+					boolean needDp = needsDataPackRefresh(mod);
+					if ((mod.info.hasAssets() && !hadRp) || needDp) {
+						extractModPacksInternal(mod, bytes, false);
+						if (mod.extractedResourcePack != null && !hadRp) {
+							resourcePacksChanged = true;
+						}
+						if (needDp) {
+							dataPacksRefreshed = true;
+						}
+					}
+					runJavaMod(mod, bytes);
+				}
 			}
-		}
-		if (dataPacksRefreshed) {
-			WebSaves.flush();
-		}
-		if (resourcePacksChanged && reloadResourcesIfChanged) {
-			enableExtractedResourcePacksInRepo();
+			if (dataPacksRefreshed) {
+				WebSaves.flush();
+			}
+			if (resourcePacksChanged && reloadResourcesIfChanged) {
+				enableExtractedResourcePacksInRepo();
+			}
+		} finally {
+			ModJarInspector.clearUnzipCache();
 		}
 	}
 
@@ -2469,8 +2521,14 @@ public final class WebMods {
 		}
 		refreshJvmHookFlags();
 		loadPersistedState();
-		scanStorage();
-		activateEnabledMods(true);
+		Map<String, byte[]> preloaded = new HashMap<>();
+		try {
+			scanStorage(preloaded);
+			activateEnabledMods(true, preloaded);
+		} finally {
+			preloaded.clear();
+			ModJarInspector.clearUnzipCache();
+		}
 		refreshJvmHookFlags();
 		notifyChanged();
 	}

@@ -301,6 +301,8 @@ public final class WebWorkerServer extends MinecraftServer {
 					WebSaves.writeFile(dir + "/" + spec.packNames.get(i), spec.packData.get(i));
 				}
 				System.out.println("[26.3-server] stored " + spec.packNames.size() + " data pack(s) in " + dir);
+				spec.packData.clear();
+				spec.packNames.clear();
 			} catch (Exception e) {
 				access.safeClose();
 				throw e;

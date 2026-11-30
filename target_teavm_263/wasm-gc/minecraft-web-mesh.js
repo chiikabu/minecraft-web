@@ -422,6 +422,7 @@
 			}
 		},
 		dispose: function () {
+			names.clear();
 			jobs.clear();
 			references.clear();
 			resBufs.length = 0;
@@ -430,6 +431,13 @@
 			bufPool.length = 0;
 			for (var i = 0; i < workers.length; i++) {
 				workers[i].inflight = 0;
+				if (!workers[i].dead) {
+					var resetBuf = new ArrayBuffer(16);
+					var resetView = new Int32Array(resetBuf);
+					resetView[0] = 3;
+					resetView[1] = -1;
+					try { workers[i].w.postMessage(resetBuf, [resetBuf]); } catch (e) {}
+				}
 			}
 		},
 		note: function (kind, a, b) {

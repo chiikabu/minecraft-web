@@ -420,7 +420,7 @@ def launcher_content(args, objects, notes):
                      % (len(lost), len(names), some(lost)))
     sounds = {name: objects[name]["hash"] for name in present}
     if sounds:
-        sound_manifest, _ = minify_json_bytes(manifest.read_bytes())
+        sound_manifest = minify_json_bytes(manifest.read_bytes())
     else:
 
         events = json.loads(manifest.read_text(encoding="utf-8")) if manifest else {}

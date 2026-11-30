@@ -74,6 +74,18 @@ public final class WorkerChannelRegistry {
 		return server;
 	}
 
+	static void onClientClosed(final WorkerChannel channel) {
+		if (client == channel) {
+			client = null;
+		}
+	}
+
+	static void onServerClosed(final WorkerServerChannel channel) {
+		if (server == channel) {
+			server = null;
+		}
+	}
+
 	public static void deliver(final byte[] packet) {
 		deliver(packet, 0, packet.length);
 	}

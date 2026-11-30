@@ -928,7 +928,11 @@ BOOT = r""""use strict";
 				var restKey = cacheKey + ":rest";
 				var warmHit = false;
 
-				if (offlineCache) {
+				var mayHaveCache = true;
+				if (offlineCache && window.__minecraftHasCacheHints) {
+					mayHaveCache = window.__minecraftHasCacheHints(offlineCache, [wasmKey, restKey]);
+				}
+				if (offlineCache && mayHaveCache) {
 					try {
 						var cachedWasmP = Promise.resolve(offlineCache.get(wasmKey)).catch(function () { return null; }).then(function (w) {
 							if (isWasmMagic(w)) {
@@ -948,9 +952,15 @@ BOOT = r""""use strict";
 							removeEl(document.getElementById("p-loader"));
 							stage("Compiling", 40);
 							console.info("[26.3-offline] warm-boot hit from IndexedDB cache");
-						} else if (compilePromise) {
-							compilePromise.catch(function () {});
-							compilePromise = null;
+						} else {
+							if (window.__minecraftRemoveCacheHint) {
+								if (!cachedPair[0]) { window.__minecraftRemoveCacheHint(offlineCache, wasmKey); }
+								if (!cachedPair[1] || !cachedPair[1].length) { window.__minecraftRemoveCacheHint(offlineCache, restKey); }
+							}
+							if (compilePromise) {
+								compilePromise.catch(function () {});
+								compilePromise = null;
+							}
 						}
 					} catch (cacheErr) {
 						if (compilePromise) { compilePromise.catch(function () {}); }
@@ -970,12 +980,17 @@ BOOT = r""""use strict";
 							compilePromise = WebAssembly.compile(wasm, { builtins: ["js-string"] });
 							stage("Compiling", 35);
 							if (offlineCache) {
-								try { Promise.resolve(offlineCache.put(wasmKey, wasm)).catch(function () {}); } catch (e) {}
+								try {
+									Promise.resolve(offlineCache.put(wasmKey, wasm)).then(function () {
+										if (window.__minecraftAddCacheHint) { window.__minecraftAddCacheHint(offlineCache, wasmKey); }
+									}).catch(function () {});
+								} catch (e) {}
 							}
 						} else if (kind === "rest") {
 							if (offlineCache && rawRestBytes) {
 								try {
 									Promise.resolve(offlineCache.put(restKey, rawRestBytes)).then(function () {
+										if (window.__minecraftAddCacheHint) { window.__minecraftAddCacheHint(offlineCache, restKey); }
 										if (window.__minecraftPruneStore) {
 											return window.__minecraftPruneStore(offlineCache, [wasmKey, restKey]);
 										}
@@ -1071,8 +1086,10 @@ BOOT = r""""use strict";
 			var meta = JSON.parse(td.decode(rest.meta));
 			window.__minecraftFiles = meta.files || {};
 			window.__minecraftAssetsIndex = td.decode(rest.index);
-			// Own buffers: subarrays would pin the whole archive buffer for the session.
-			var assets = rest.assets.slice();
+			// Only slice assets.bin if non-asset slack in the backing buffer exceeds 8 MiB
+			// (avoids a 50-65 MB peak RAM spike and memcpy on default 2-stream offline boots).
+			var assets = (rest.assets.buffer.byteLength - rest.assets.byteLength > 8 * 1024 * 1024)
+				? rest.assets.slice() : rest.assets;
 			predecodePanorama(window.__minecraftAssetsIndex, assets);
 			var objects = rest.objects.slice();
 			var shaderPacks = rest.shaderpacks ? rest.shaderpacks.slice() : null;
@@ -1166,7 +1183,20 @@ BOOT = r""""use strict";
 			fitCanvas();
 			shell.engineStarting();
 			teavm.exports.main([]);
-			if (ensureOgvp) { setTimeout(function () { ensureOgvp(); }, 0); }
+			if (ensureOgvp) {
+				var scheduleOgvp = function () {
+					if (typeof requestIdleCallback === "function") {
+						requestIdleCallback(function () { ensureOgvp(); }, { timeout: 2000 });
+					} else {
+						setTimeout(function () { ensureOgvp(); }, 250);
+					}
+				};
+				if (shell && typeof shell.on === "function") {
+					shell.on("ready", scheduleOgvp);
+				} else {
+					setTimeout(scheduleOgvp, 1500);
+				}
+			}
 			seedShaderPacks(shaderPacks, meta.shaderpacks);
 			shaderPacks = null;
 		} catch (error) {

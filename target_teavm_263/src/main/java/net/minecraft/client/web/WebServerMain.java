@@ -73,6 +73,7 @@ public final class WebServerMain {
 		MinecraftServer.maxPrepareLevelsSteps = 200;
 		MinecraftServer.worldScreenshotsSupported = false;
 
+		WebSaves.prefetchRestore();
 		long t = System.currentTimeMillis();
 		Bootstrap.bootStrap();
 		System.out.println("[26.3-server] registries bootstrapped in " + (System.currentTimeMillis() - t) + "ms");

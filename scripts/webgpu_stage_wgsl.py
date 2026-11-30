@@ -83,6 +83,7 @@ def main():
     meta = json.loads(meta_path.read_text())
     meta["indexSha256"] = sha256(index_json)
     meta["assetsSha256"] = sha256(assets)
+    meta["hasWgsl"] = True
     meta_path.write_bytes(compact(meta) + b"\n")
     print("added %d WGSL files to %s (assets %d bytes)" % (added, site, len(assets)))
 

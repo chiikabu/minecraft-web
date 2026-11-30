@@ -235,10 +235,10 @@
 	<link rel="stylesheet" href="minecraft-web.css" />
 	<script src="minecraft_blobstore.js"></script>
 	<script src="wasm-gc/classes263.wasm-runtime.js"></script>
-	<script src="minecraft-web-net.js"></script>
+	<script defer src="minecraft-web-net.js"></script>
 	<script src="minecraft-web-shell.js"></script>
-	<script src="minecraft-web-mesh.js"></script>
-	<script src="minecraft-web-simd-kernels.js"></script>
+	<script defer src="minecraft-web-mesh.js"></script>
+	<script defer src="minecraft-web-simd-kernels.js"></script>
 </head>
 <body>
 	<canvas id="game_frame" width="854" height="480"></canvas>
@@ -754,11 +754,6 @@
 							if (!teavmInstance || !teavmInstance.exports || typeof teavmInstance.exports.main !== "function") {
 								throw new Error("TeaVM WASM-GC module did not export main");
 							}
-							var simd = window.__mcWebSimd || window.__twitSimd;
-							if (simd) {
-								var simdMem = window.__teavmMemory || teavmInstance.exports["teavm.memory"];
-								if (simdMem) { simd.bind(simdMem); }
-							}
 							return teavmInstance;
 						}).catch(function (err) {
 							if (!allowFallback || fallbackTriggered) { throw err; }
@@ -790,7 +785,11 @@
 						(document.head || document.documentElement).appendChild(wgslScript);
 					}
 					engine.then(function () { shell.mark("engine"); });
-					var joined = await Promise.all([shardsReady, engine, before, modScripts, earlyIndexes]);
+					// Wait for deferred <head> scripts (net, mesh, simd-kernels) before starting main()
+					var domReady = document.readyState === "loading"
+						? new Promise(function (resolve) { document.addEventListener("DOMContentLoaded", resolve, { once: true }); })
+						: Promise.resolve();
+					var joined = await Promise.all([shardsReady, engine, before, modScripts, earlyIndexes, domReady]);
 					var shardPack = joined[0];
 					var meta = shardPack.meta;
 					var shardArr = shardPack.arr;
@@ -848,6 +847,11 @@
 					async function launchEngine(teavmInstance, allowFallback) {
 						if (!teavmInstance || !teavmInstance.exports || typeof teavmInstance.exports.main !== "function") {
 							throw new Error("TeaVM WASM-GC module did not export main");
+						}
+						var simd = window.__mcWebSimd || window.__twitSimd;
+						if (simd) {
+							var simdMem = window.__teavmMemory || teavmInstance.exports["teavm.memory"];
+							if (simdMem) { simd.bind(simdMem); }
 						}
 						stage("Starting", 100);
 						glProbeReady = true;
