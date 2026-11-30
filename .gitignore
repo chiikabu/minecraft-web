@@ -32,6 +32,7 @@ relays.local.txt
 /port263/java/com/mojang/realmsclient/client/FileDownload.java
 /port263/java/com/mojang/realmsclient/client/FileUpload.java
 /port263/java/com/mojang/realmsclient/gui/task/DataFetcher.java
+/port263/java/com/mojang/renderpearl/backend/common/BaseGpuBuffer.java
 /port263/java/com/mojang/renderpearl/backend/opengl/BufferStorage.java
 /port263/java/com/mojang/renderpearl/backend/opengl/DirectStateAccess.java
 /port263/java/com/mojang/renderpearl/backend/opengl/GlBackend.java
@@ -42,10 +43,12 @@ relays.local.txt
 /port263/java/com/mojang/renderpearl/backend/opengl/GlHeuristics.java
 /port263/java/com/mojang/renderpearl/backend/opengl/GlProgram.java
 /port263/java/com/mojang/renderpearl/backend/opengl/GlQueryPool.java
+/port263/java/com/mojang/renderpearl/backend/opengl/GlRenderPass.java
 /port263/java/com/mojang/renderpearl/backend/opengl/GlSampler.java
 /port263/java/com/mojang/renderpearl/backend/opengl/GlStateManager.java
 /port263/java/com/mojang/renderpearl/backend/opengl/GlTransientMemory.java
 /port263/java/com/mojang/renderpearl/backend/opengl/VertexArray.java
+/port263/java/com/mojang/renderpearl/frontend/FrontendRenderPass.java
 /port263/java/net/minecraft/TracingExecutor.java
 /port263/java/net/minecraft/client/Camera.java
 /port263/java/net/minecraft/client/FramerateLimiter.java
@@ -97,6 +100,7 @@ relays.local.txt
 /port263/java/net/minecraft/client/renderer/SectionOcclusionGraph.java
 /port263/java/net/minecraft/client/renderer/StagedVertexBuffer.java
 /port263/java/net/minecraft/client/renderer/SubmitNodeStorage.java
+/port263/java/net/minecraft/client/renderer/WeatherEffectRenderer.java
 /port263/java/net/minecraft/client/renderer/block/BlockModelLighter.java
 /port263/java/net/minecraft/client/renderer/block/FluidRenderer.java
 /port263/java/net/minecraft/client/renderer/block/dispatch/SingleVariant.java
@@ -113,6 +117,7 @@ relays.local.txt
 /port263/java/net/minecraft/client/renderer/extract/LevelExtractor.java
 /port263/java/net/minecraft/client/renderer/feature/FeatureRenderDispatcher.java
 /port263/java/net/minecraft/client/renderer/feature/RenderTypeFeatureRenderer.java
+/port263/java/net/minecraft/client/renderer/feature/ShadowFeatureRenderer.java
 /port263/java/net/minecraft/client/renderer/fog/FogRenderer.java
 /port263/java/net/minecraft/client/renderer/rendertype/PreparedRenderType.java
 /port263/java/net/minecraft/client/renderer/state/GameRenderState.java

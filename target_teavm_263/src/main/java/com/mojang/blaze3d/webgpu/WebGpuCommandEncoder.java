@@ -1547,12 +1547,25 @@ final class WebGpuRenderPass implements RenderPassBackend {
 		}
 	}
 
+	private static boolean sameUniformValue(@Nullable Object a, @Nullable Object b) {
+		if (a == b) {
+			return true;
+		}
+		if (a instanceof GpuBufferSlice sa && b instanceof GpuBufferSlice sb) {
+			return sa.buffer() == sb.buffer() && sa.offset() == sb.offset() && sa.length() == sb.length();
+		}
+		if (a instanceof TextureViewAndSampler ta && b instanceof TextureViewAndSampler tb) {
+			return ta.view() == tb.view() && ta.sampler() == tb.sampler();
+		}
+		return false;
+	}
+
 	@Override
 	public void setUniform(int index, @Nullable Object value) {
 		if (index < 0 || index >= uniformLen) {
 			return;
 		}
-		if (uniformValues[index] != value) {
+		if (!sameUniformValue(uniformValues[index], value)) {
 			uniformValues[index] = value;
 			bindingsDirty = true;
 			hookCacheValid = false;

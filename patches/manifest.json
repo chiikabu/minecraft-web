@@ -75,7 +75,7 @@
       "sha256": "2037be378980d3ba9333e97955f3b2cde392aa124d04ca73ce2eee6657199297"
     }
   ],
-  "jar_sources": 184,
+  "jar_sources": 189,
   "compiler": {
     "repository": "https://github.com/Eaglercraft-TeaVM-Fork/eagler-teavm.git",
     "commit": "c0bac887ae63dba929ca546f07394eca3bd09b80",
@@ -179,12 +179,12 @@
         {
           "path": "port263/java/com/mojang/blaze3d/vertex/BufferBuilder.java",
           "edits": "port263/com/mojang/blaze3d/vertex/BufferBuilder.json",
-          "sha256": "d2aabf0ff86267ffc69b72f6291c128db78ed465373cc0ce9d65ee25f78a14fa"
+          "sha256": "1e6a7b532daf935bb6fd7f72fdec0a4063550dd36cb38dcbea151822afabcfa1"
         },
         {
           "path": "target_teavm_263/src/main/java/com/mojang/blaze3d/vertex/BufferBuilder.java",
           "edits": "twins/com/mojang/blaze3d/vertex/BufferBuilder.json",
-          "sha256": "d1ad3e197168063aa57e9a1da74b59e0337144da6523c03e8100f2e7d1a27069"
+          "sha256": "8e862e99cf147dfd81ff5e00459310186de6a46bea20f56df9eb11d0da669753"
         }
       ]
     },
@@ -265,6 +265,17 @@
           "path": "target_teavm_263/src/main/java/com/mojang/renderpearl/api/pipeline/ShaderSource.java",
           "edits": "twins/com/mojang/renderpearl/api/pipeline/ShaderSource.json",
           "sha256": "bfa64ff5f2a753b2a278aa7d6113b52fe487095d2f55f39565d91f5faf05fdc8"
+        }
+      ]
+    },
+    "com/mojang/renderpearl/backend/common/BaseGpuBuffer": {
+      "raw": "1df4d1ebb1f16c89aeb7ed974cc14f798ed9cdeae781c1e8fe92fe690d531ab6",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "port263/java/com/mojang/renderpearl/backend/common/BaseGpuBuffer.java",
+          "edits": "port263/com/mojang/renderpearl/backend/common/BaseGpuBuffer.json",
+          "sha256": "d93f087e31c813113507083724ce03a8949e511e9495e2b21eec0bbb7d77d282"
         }
       ]
     },
@@ -398,6 +409,17 @@
         }
       ]
     },
+    "com/mojang/renderpearl/backend/opengl/GlRenderPass": {
+      "raw": "11d0089c6642fd270a8717f0c83f4e10279e4fc30626243622eeaa737b3d7d19",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "port263/java/com/mojang/renderpearl/backend/opengl/GlRenderPass.java",
+          "edits": "port263/com/mojang/renderpearl/backend/opengl/GlRenderPass.json",
+          "sha256": "e8b999bb300e041430e892cf6985f0df9876138242ada917deba1072c3d1dfcb"
+        }
+      ]
+    },
     "com/mojang/renderpearl/backend/opengl/GlSampler": {
       "raw": "11e4cc3582b9943773d1d7a7321a95e9df8822f7fb780700b5c0a8fcd2a9bd91",
       "outputs": [
@@ -460,6 +482,17 @@
           "path": "target_teavm_263/src/main/java/com/mojang/renderpearl/backend/vulkan/VulkanFeatureSets.java",
           "edits": "twins/com/mojang/renderpearl/backend/vulkan/VulkanFeatureSets.json",
           "sha256": "d6a5d96a726a7762079c8cbfd1c066c8d697fb0a79d0695c2b0383af65dd2ca3"
+        }
+      ]
+    },
+    "com/mojang/renderpearl/frontend/FrontendRenderPass": {
+      "raw": "777d85ff967b0f18f3f3a114eca25d0f64da449d233a541552674d20658ac0a1",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "port263/java/com/mojang/renderpearl/frontend/FrontendRenderPass.java",
+          "edits": "port263/com/mojang/renderpearl/frontend/FrontendRenderPass.json",
+          "sha256": "f7eee6dbd859cd165f3969d71b0052528f7b684e1d1834c2ebbe48efbcdded03"
         }
       ]
     },
@@ -1280,6 +1313,17 @@
         }
       ]
     },
+    "net/minecraft/client/renderer/WeatherEffectRenderer": {
+      "raw": "074827e3671f459217c7c1981462ad6d4e88663e5b6379aa9fa7a46bf2a6b841",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "port263/java/net/minecraft/client/renderer/WeatherEffectRenderer.java",
+          "edits": "port263/net/minecraft/client/renderer/WeatherEffectRenderer.json",
+          "sha256": "c0490c02665de0e57e63881e8e9e5ab77f5bc3ba3233cb0d108a934571a152b6"
+        }
+      ]
+    },
     "net/minecraft/client/renderer/block/BlockModelLighter": {
       "raw": "8bcb6d737ad3ddde51a972769395962b4acd75dcf671aaf808483b2083844e24",
       "outputs": [
@@ -1452,7 +1496,7 @@
         {
           "path": "port263/java/net/minecraft/client/renderer/feature/FeatureRenderDispatcher.java",
           "edits": "port263/net/minecraft/client/renderer/feature/FeatureRenderDispatcher.json",
-          "sha256": "f4bd74faf77bed5833b67eb5b72b31de34353e72370b2da8fcb36d32bbbc0567"
+          "sha256": "8da4008a35b0d1f479c8e5cedf26e6d20866ba5209cd61cf20f94191d88befff"
         }
       ]
     },
@@ -1462,7 +1506,18 @@
         {
           "path": "port263/java/net/minecraft/client/renderer/feature/RenderTypeFeatureRenderer.java",
           "edits": "port263/net/minecraft/client/renderer/feature/RenderTypeFeatureRenderer.json",
-          "sha256": "2dcbcf70d7fbfd420783e2c6cd6964baf7cce8491f02797afeb437a8c8192a28"
+          "sha256": "0a707db424a251bd6f48d25ee6f0b9aa2cb9c6b933efe95bbc4915968f1d6735"
+        }
+      ]
+    },
+    "net/minecraft/client/renderer/feature/ShadowFeatureRenderer": {
+      "raw": "8c2d60638435378ad815c0857a97434686a5a150eeb51bd68647b5f96a4e2675",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "port263/java/net/minecraft/client/renderer/feature/ShadowFeatureRenderer.java",
+          "edits": "port263/net/minecraft/client/renderer/feature/ShadowFeatureRenderer.json",
+          "sha256": "cde178bf95838baefa622a2fca554bd5eaaa84657a0464f5f418e2f606cfc94c"
         }
       ]
     },
@@ -1482,7 +1537,7 @@
         {
           "path": "port263/java/net/minecraft/client/renderer/rendertype/PreparedRenderType.java",
           "edits": "port263/net/minecraft/client/renderer/rendertype/PreparedRenderType.json",
-          "sha256": "492efdacc5d380b1fb962f4465bff81e490da5b4d2eb111d4a4295cacddeeeb2"
+          "sha256": "626fe5dceeb5a90362f63ce8adec2cd3512e3e25d615e65289601099cfdb50c3"
         }
       ]
     },
