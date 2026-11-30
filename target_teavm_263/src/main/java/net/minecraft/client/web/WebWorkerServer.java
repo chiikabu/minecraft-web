@@ -412,6 +412,7 @@ public final class WebWorkerServer extends MinecraftServer {
 		if (server != null) {
 			server.halt(false);
 		}
+		WebSimdKernels.releaseTransientArenas();
 		discardPrewarm();
 		startPrewarm();
 	}

@@ -5422,7 +5422,10 @@ public final class ShaderPackRuntime implements ShaderPackBackend {
 		this.clearStaleMips();
 		this.translucentReadWriteMask = 0;
 		this.buildSteps.clear();
-		this.repairList.clear();
+		if (this.repairList != null) {
+			this.repairList.clear();
+			this.repairList = null;
+		}
 		this.buildPrograms = null;
 		this.cachedPassSources = null;
 	}

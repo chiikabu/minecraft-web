@@ -105,6 +105,14 @@ public final class WebMeshWorker implements Web263MeshOffload.Bridge {
 		jsNote(kind, a, b);
 	}
 
+	@Override
+	public void onDispose() {
+		jsDispose();
+	}
+
+	@JSBody(script = "if (globalThis.__twitMesh && globalThis.__twitMesh.dispose) { globalThis.__twitMesh.dispose(); }")
+	private static native void jsDispose();
+
 	@JSBody(script = "return globalThis.__twitMesh.caps() | 0;")
 	private static native int jsCaps();
 

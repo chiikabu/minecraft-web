@@ -420,7 +420,7 @@ def launcher_content(args, objects, notes):
                      % (len(lost), len(names), some(lost)))
     sounds = {name: objects[name]["hash"] for name in present}
     if sounds:
-        sound_manifest = manifest.read_bytes()
+        sound_manifest, _ = minify_json_bytes(manifest.read_bytes())
     else:
 
         events = json.loads(manifest.read_text(encoding="utf-8")) if manifest else {}
@@ -782,26 +782,31 @@ def build(args, out, work):
             # serve_minecraft_web.py. The uncompressed 57 MB engine is too big for Chrome's HTTP cache,
             # so without them every visit downloads it again and V8's compiled-code cache never applies
             # (measured: warm boot to the title screen 8.9-9.5 s uncompressed, 7.4-7.9 s with .br).
-            wasm_out = out / "wasm-gc" / ENGINE_FILES[0]
-            wasm_sha = file_hash(wasm_out, "sha256") if use_cache else None
-            wasm_cache_map = {}
-            if wasm_sha:
-                wasm_cache_map = {
-                    ".br": STAGE_CACHE / ("wasm-%s-br%d.br" % (wasm_sha[:24], args.brotli_quality)),
-                    ".gz": STAGE_CACHE / ("wasm-%s.gz" % wasm_sha[:24]),
-                    ".zst": STAGE_CACHE / ("wasm-%s-zst19.zst" % wasm_sha[:24]),
+            cached_wasms = []
+            for wasm_rel, prefix in ((ENGINE_FILES[0], "wasm"), ("minecraft_web_wgsl.wasm", "wgsl-wasm")):
+                wasm_out = out / "wasm-gc" / wasm_rel
+                if not wasm_out.is_file():
+                    continue
+                wasm_sha = file_hash(wasm_out, "sha256") if use_cache else None
+                if not wasm_sha:
+                    continue
+                cmap = {
+                    ".br": STAGE_CACHE / ("%s-%s-br%d.br" % (prefix, wasm_sha[:24], args.brotli_quality)),
+                    ".gz": STAGE_CACHE / ("%s-%s.gz" % (prefix, wasm_sha[:24])),
+                    ".zst": STAGE_CACHE / ("%s-%s-zst19.zst" % (prefix, wasm_sha[:24])),
                 }
-                for suffix, cpath in wasm_cache_map.items():
+                for suffix, cpath in cmap.items():
                     if cpath.is_file():
                         dst = wasm_out.with_name(wasm_out.name + suffix)
                         shutil.copyfile(cpath, dst)
                         os.utime(dst, None)
                         print("  %-60s cached %s (%6.1f MB)" % (
                             os.path.relpath(str(wasm_out), str(out)), suffix, dst.stat().st_size / 1e6))
+                cached_wasms.append((wasm_out, cmap))
             from serve_minecraft_web import precompress
             precompress(str(out), args.brotli_quality)
-            if wasm_sha:
-                for suffix, cpath in wasm_cache_map.items():
+            for wasm_out, cmap in cached_wasms:
+                for suffix, cpath in cmap.items():
                     dst = wasm_out.with_name(wasm_out.name + suffix)
                     if dst.is_file() and not cpath.is_file():
                         cache_copy_in(dst, cpath)

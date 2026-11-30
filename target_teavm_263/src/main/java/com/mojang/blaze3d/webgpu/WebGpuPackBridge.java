@@ -267,26 +267,6 @@ public final class WebGpuPackBridge {
 		enc.countCopy();
 	}
 
-	public static void fullscreenDraw(
-		int pipeHandle, int bgHandle, int dynOff,
-		String colorViewsCsv, String colorFmtsCsv, boolean clearColor,
-		int depthView, String depthFmt, int w, int h
-	) {
-		if (!isLive() || pipeHandle <= 0) {
-			return;
-		}
-		WebGpuCommandEncoder enc = WebGpuDevice.current.encoder;
-		enc.endActivePhysicalPass();
-		enc.flushPendingClears();
-		WebGpuNatives.packFullscreenDraw(
-			pipeHandle, bgHandle, dynOff,
-			colorViewsCsv == null ? "" : colorViewsCsv,
-			colorFmtsCsv == null ? "" : colorFmtsCsv,
-			clearColor, depthView, depthFmt == null ? "" : depthFmt, w, h
-		);
-		enc.countDraw();
-	}
-
 	public static void fullscreenDrawViews(
 		int pipeHandle, int bgHandle, int dynOff,
 		int[] colorViews, int colorCount, int clearFlags,

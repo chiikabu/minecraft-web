@@ -313,8 +313,9 @@ BOOT = r""""use strict";
 		if (sessionStorage.getItem("minecraft-web.webgpuFailed")) { earlyGpuWanted = false; }
 		if (sp.get("webgpushaders") === "0" && localStorage.getItem("minecraft.shaderpack.selected")) { earlyGpuWanted = false; }
 	} catch (e) {}
+	window.__minecraftEarlyWebGpuWanted = !!(earlyGpuWanted && typeof navigator !== "undefined" && navigator.gpu && navigator.gpu.requestAdapter);
 	window.__minecraftEarlyWebGpu = null;
-	if (earlyGpuWanted && typeof navigator !== "undefined" && navigator.gpu && navigator.gpu.requestAdapter && !window.__minecraftWebGpuState) {
+	if (window.__minecraftEarlyWebGpuWanted && !window.__minecraftWebGpuState) {
 		window.__minecraftWebGpuState = "probing";
 		var gpuT0 = performance.now();
 		window.__minecraftEarlyWebGpu = new Promise(function (resolve) {
@@ -1342,7 +1343,7 @@ def load_archive_from_bundle(path, verify_archive=False):
     return {"version": version, "meta": meta, "xz": xz_body, "xz_enc": xz_enc, "loader": loader_b64,
             "variant": inferred_variant}
 
-def build_archive(sounds_mode, xz_preset, xz_extreme, zig, shaderpacks_dir=None, prebuilt_decoder=None, use_ogvp=True):
+def build_archive(sounds_mode, xz_preset, xz_extreme, zig, shaderpacks_dir=None, prebuilt_decoder=None, use_ogvp=True, shared_cache=None):
     started = time.time()
     wasm_dir = os.path.join(SRC, "wasm-gc")
     wasm = read(os.path.join(wasm_dir, "classes263.wasm"))
@@ -1353,41 +1354,49 @@ def build_archive(sounds_mode, xz_preset, xz_extreme, zig, shaderpacks_dir=None,
         raise ValueError("classes263.wasm-runtime.js is unpatched (patchWasmGCRuntime did not run)")
     _check_index_html()
 
-    raw_assets = gzip.decompress(read(os.path.join(SRC, "assets.bin.gz")))
-    raw_index = gzip.decompress(read(os.path.join(SRC, "assets_index.json.gz")))
-    lazy_path = os.path.join(SRC, "lazy_assets.json")
-    if os.path.isfile(lazy_path):
-        lazy_map = json.loads(text(lazy_path))
-        if lazy_map:
-            idx_obj = json.loads(raw_index.decode("utf-8"))
-            extra = []
-            cursor = len(raw_assets)
-            for asset_path, sha in sorted(lazy_map.items()):
-                if asset_path in idx_obj:
-                    continue
-                obj_path = os.path.join(SRC, "objects", sha[:2], sha)
-                if not os.path.isfile(obj_path):
-                    obj_path = os.path.join(MC_OBJECTS, sha[:2], sha)
-                if not os.path.isfile(obj_path):
-                    raise FileNotFoundError("lazy asset %s (%s) missing from %s" % (asset_path, sha, SRC))
-                blob = read(obj_path)
-                if hashlib.sha1(blob).hexdigest() != sha:
-                    raise ValueError("lazy asset %s does not match its hash" % obj_path)
-                idx_obj[asset_path] = [cursor, len(blob)]
-                extra.append(blob)
-                cursor += len(blob)
-            if extra:
-                raw_assets = raw_assets + b"".join(extra)
-                raw_index = json.dumps(idx_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    assets, index, opt_counts = optimize_assets_bundle(raw_assets, raw_index)
-    print("[%s] OPT pre-unpack: assets %.1f MB -> %.1f MB (nbt=%d, zip=%d, png=%d, json=%d)" % (
-        sounds_mode, len(raw_assets) / 1e6, len(assets) / 1e6,
-        opt_counts["nbt"], opt_counts["zip"], opt_counts["png"], opt_counts["json"]), flush=True)
+    if shared_cache is not None and "assets_opt" in shared_cache:
+        assets, index, opt_counts, raw_assets_len = shared_cache["assets_opt"]
+        print("[%s] OPT pre-unpack: reused cached assets %.1f MB -> %.1f MB" % (
+            sounds_mode, raw_assets_len / 1e6, len(assets) / 1e6), flush=True)
+    else:
+        raw_assets = gzip.decompress(read(os.path.join(SRC, "assets.bin.gz")))
+        raw_index = gzip.decompress(read(os.path.join(SRC, "assets_index.json.gz")))
+        lazy_path = os.path.join(SRC, "lazy_assets.json")
+        if os.path.isfile(lazy_path):
+            lazy_map = json.loads(text(lazy_path))
+            if lazy_map:
+                idx_obj = json.loads(raw_index.decode("utf-8"))
+                extra = []
+                cursor = len(raw_assets)
+                for asset_path, sha in sorted(lazy_map.items()):
+                    if asset_path in idx_obj:
+                        continue
+                    obj_path = os.path.join(SRC, "objects", sha[:2], sha)
+                    if not os.path.isfile(obj_path):
+                        obj_path = os.path.join(MC_OBJECTS, sha[:2], sha)
+                    if not os.path.isfile(obj_path):
+                        raise FileNotFoundError("lazy asset %s (%s) missing from %s" % (asset_path, sha, SRC))
+                    blob = read(obj_path)
+                    if hashlib.sha1(blob).hexdigest() != sha:
+                        raise ValueError("lazy asset %s does not match its hash" % obj_path)
+                    idx_obj[asset_path] = [cursor, len(blob)]
+                    extra.append(blob)
+                    cursor += len(blob)
+                if extra:
+                    raw_assets = raw_assets + b"".join(extra)
+                    raw_index = json.dumps(idx_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        assets, index, opt_counts = optimize_assets_bundle(raw_assets, raw_index)
+        raw_assets_len = len(raw_assets)
+        if shared_cache is not None:
+            shared_cache["assets_opt"] = (assets, index, opt_counts, raw_assets_len)
+        print("[%s] OPT pre-unpack: assets %.1f MB -> %.1f MB (nbt=%d, zip=%d, png=%d, json=%d)" % (
+            sounds_mode, raw_assets_len / 1e6, len(assets) / 1e6,
+            opt_counts["nbt"], opt_counts["zip"], opt_counts["png"], opt_counts["json"]), flush=True)
 
     objects, sha_map, sounds, languages, ogvp_meta, ogvp_audio, ogvp_wasm = object_pack(
         sounds_mode, use_ogvp=use_ogvp, zig=zig)
-    version = json.loads(text(os.path.join(SRC, "version.json")))["id"]
-    pipelines_path = os.path.join(SRC, "pipelines.json")
+    version_raw = text(os.path.join(SRC, "version.json"))
+    version = json.loads(version_raw)["id"]
     def _subtitle_only_sounds_json(raw_text):
         try:
             events = json.loads(raw_text)
@@ -1402,12 +1411,17 @@ def build_archive(sounds_mode, xz_preset, xz_extreme, zig, shaderpacks_dir=None,
         return json.dumps(slim, sort_keys=True, separators=(",", ":"))
 
     raw_sounds_json = text(os.path.join(SRC, "sounds.json"))
+    if sounds_mode == "none":
+        packed_sounds_json = _subtitle_only_sounds_json(raw_sounds_json)
+    else:
+        opt_sounds_bytes, _ = _opt_json(raw_sounds_json.encode("utf-8"))
+        packed_sounds_json = opt_sounds_bytes.decode("utf-8")
+    opt_version_bytes, _ = _opt_json(version_raw.encode("utf-8"))
     files = {
         "sounds_index.json": json.dumps(sounds, separators=(",", ":")),
         "lang_index.json": json.dumps(languages, separators=(",", ":")),
-        "version.json": text(os.path.join(SRC, "version.json")),
-        "sounds.json": _subtitle_only_sounds_json(raw_sounds_json) if sounds_mode == "none" else raw_sounds_json,
-        "pipelines.json": text(pipelines_path) if os.path.isfile(pipelines_path) else "[]",
+        "version.json": opt_version_bytes.decode("utf-8"),
+        "sounds.json": packed_sounds_json,
     }
     meta = {"version": version, "files": files, "objects": sha_map, "sounds": sounds_mode,
             "wasmSha256": sha256(wasm), "runtimeSha256": sha256(runtime), "assetsSha256": sha256(assets),
@@ -1458,17 +1472,32 @@ def build_archive(sounds_mode, xz_preset, xz_extreme, zig, shaderpacks_dir=None,
         sounds_mode, len(wasm) / 1e6, len(assets) / 1e6, len(objects) / 1e6, len(sounds),
         (", OGVP-V4 %.2f MB raw audio" % (len(ogvp_audio) / 1e6)) if ogvp_audio else "",
         len(PACKED_SCRIPTS), xz_preset, "e" if xz_extreme else ""), flush=True)
-    loader_wasm = load_prebuilt_decoder(prebuilt_decoder) if prebuilt_decoder else build_decoder(zig)
+    if shared_cache is not None and "loader_wasm" in shared_cache:
+        loader_wasm = shared_cache["loader_wasm"]
+    else:
+        loader_wasm = load_prebuilt_decoder(prebuilt_decoder) if prebuilt_decoder else build_decoder(zig)
+        if shared_cache is not None:
+            shared_cache["loader_wasm"] = loader_wasm
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        f_wasm = pool.submit(xz_container, wasm_entries, xz_preset, xz_extreme, 128)
-        f_rest = pool.submit(xz_container, rest_entries, xz_preset, xz_extreme, 128)
-        wasm_packed, wasm_raw_b, wasm_packed_b = f_wasm.result()
-        rest_packed, rest_raw_b, rest_packed_b = f_rest.result()
+    wasm_cached = shared_cache.get("wasm_xz") if shared_cache is not None else None
+    if wasm_cached is not None:
+        wasm_packed, wasm_raw_b, wasm_packed_b = wasm_cached
+        rest_packed, rest_raw_b, rest_packed_b = xz_container(rest_entries, xz_preset, xz_extreme, 128)
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_wasm = pool.submit(xz_container, wasm_entries, xz_preset, xz_extreme, 128)
+            f_rest = pool.submit(xz_container, rest_entries, xz_preset, xz_extreme, 128)
+            wasm_packed, wasm_raw_b, wasm_packed_b = f_wasm.result()
+            rest_packed, rest_raw_b, rest_packed_b = f_rest.result()
+        if shared_cache is not None:
+            shared_cache["wasm_xz"] = (wasm_packed, wasm_raw_b, wasm_packed_b)
 
-    unpacked_wasm = unpack_container(wasm_packed)
+    if wasm_cached is None:
+        unpacked_wasm = unpack_container(wasm_packed)
+        if unpacked_wasm["wasm"] != wasm:
+            raise ValueError("archive round trip failed")
     unpacked_rest = unpack_container(rest_packed)
-    if unpacked_wasm["wasm"] != wasm or unpacked_rest["assets"] != assets or unpacked_rest["objects"] != objects \
+    if unpacked_rest["assets"] != assets or unpacked_rest["objects"] != objects \
             or (pack_spans and unpacked_rest["shaderpacks"] != packs) \
             or ("shader_warm" in rest_entries and unpacked_rest["shader_warm"] != rest_entries["shader_warm"]) \
             or (ogvp_meta and (unpacked_rest["ogvp_meta"] != ogvp_meta or unpacked_rest["ogvp_wasm"] != ogvp_wasm)):
@@ -1820,10 +1849,11 @@ def main():
         variants = args.variants if args.variants is not None else ["sound", "silent"]
         if args.out and (len(variants) != 1 or len(args.formats) != 1):
             parser.error("--out requires exactly one format and one variant")
+        shared_cache = {}
         archive_iter = (
             (variant, build_archive(VARIANTS[variant], args.xz_preset, not args.no_xz_extreme, args.zig,
                                     args.shaderpacks, prebuilt_decoder=args.prebuilt_decoder,
-                                    use_ogvp=(not args.no_ogvp)))
+                                    use_ogvp=(not args.no_ogvp), shared_cache=shared_cache))
             for variant in variants
         )
 

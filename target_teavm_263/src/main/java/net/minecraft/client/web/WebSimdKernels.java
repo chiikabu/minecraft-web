@@ -986,6 +986,7 @@ public final class WebSimdKernels {
 	}
 
 	public static void releaseTransientArenas() {
+		java.util.Arrays.fill(perlinPermKeys, null);
 		if (perlinOutPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(perlinOutPtr); perlinOutPtr = MemoryUtil.NULL; perlinOutCap = 0; }
 		if (lz4SrcPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(lz4SrcPtr); lz4SrcPtr = MemoryUtil.NULL; lz4SrcCap = 0; }
 		if (lz4DstPtr != MemoryUtil.NULL) { MemoryUtil.nmemFree(lz4DstPtr); lz4DstPtr = MemoryUtil.NULL; lz4DstCap = 0; }

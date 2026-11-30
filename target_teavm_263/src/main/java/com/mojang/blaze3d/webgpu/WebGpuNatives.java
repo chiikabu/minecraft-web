@@ -512,10 +512,6 @@ public final class WebGpuNatives {
 		"if (window.__mcgpu) { window.__mcgpu.packPrepDepth(srcDepthView, dstDepthView, dstColorView, srcColorView, dstColorFmt); }")
 	static native void packPrepDepth(int srcDepthView, int dstDepthView, int dstColorView, int srcColorView, String dstColorFmt);
 
-	@JSBody(params = {"pipeHandle", "bgHandle", "dynOff", "colorViewsCsv", "colorFmtsCsv", "clearColor", "depthView", "depthFmt", "w", "h"}, script =
-		"if (window.__mcgpu) { window.__mcgpu.packFullscreenDraw(pipeHandle, bgHandle, dynOff, colorViewsCsv, colorFmtsCsv, clearColor, depthView, depthFmt, w, h); }")
-	static native void packFullscreenDraw(int pipeHandle, int bgHandle, int dynOff, String colorViewsCsv, String colorFmtsCsv, boolean clearColor, int depthView, String depthFmt, int w, int h);
-
 	@JSBody(params = {"pipeHandle", "bgHandle", "dynOff", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "count", "clearFlags", "depthView", "w", "h"}, script =
 		"if (window.__mcgpu) { window.__mcgpu.packFullscreenDrawViews(pipeHandle, bgHandle, dynOff, v0, v1, v2, v3, v4, v5, v6, v7, count, clearFlags, depthView, w, h); }")
 	static native void packFullscreenDrawViews(
@@ -1805,51 +1801,6 @@ public final class WebGpuNatives {
 		+ "  var p = G.encoder().beginRenderPass(passDesc);\n"
 		+ "  G.prepAtt0.view = null; G.prepAtt1.view = null; G.prepDepthAtt.view = null;\n"
 		+ "  p.setPipeline(st.pipe); p.setBindGroup(0, st.bg); p.draw(3, 1, 0, 0); p.end();\n"
-		+ "  G.passes++; G.draws++;\n"
-		+ "};\n"
-		+ "G.packFullscreenDraw = function (pipeHandle, bgHandle, dynOff, colorViewsCsv, colorFmtsCsv, clearFlags, depthView, depthFmt, w, h) {\n"
-		+ "  if (G.pass) { G.passEnd(); }\n"
-		+ "  var pipe = pipeHandle > 0 ? G.reg[pipeHandle] : null;\n"
-		+ "  if (!G.dev || !pipe) { return; }\n"
-		+ "  var bg = bgHandle > 0 ? G.reg[bgHandle] : null;\n"
-		+ "  var parts = colorViewsCsv ? String(colorViewsCsv).split(',') : [];\n"
-		+ "  var n = parts.length > 8 ? 8 : parts.length;\n"
-		+ "  var atts = G.fsAttArrs[n], pool = G.fsAttsPool, firstView = null, R = G.reg, i;\n"
-		+ "  for (i = 0; i < n; i++) {\n"
-		+ "    var vh = parseInt(parts[i], 10) | 0;\n"
-		+ "    var v = vh > 0 ? R[vh] : null;\n"
-		+ "    if (!v) { atts[i] = null; continue; }\n"
-		+ "    if (!firstView) { firstView = v; }\n"
-		+ "    var doClr = (typeof clearFlags === 'boolean') ? clearFlags : !!((clearFlags >>> i) & 1);\n"
-		+ "    var att = pool[i]; att.view = v; att.loadOp = doClr ? 'clear' : 'load'; atts[i] = att;\n"
-		+ "  }\n"
-		+ "  var dv = depthView > 0 ? R[depthView] : null;\n"
-		+ "  var passDesc;\n"
-		+ "  if (dv) {\n"
-		+ "    if (!firstView) { firstView = dv; }\n"
-		+ "    G.fsDepthPool.view = dv; passDesc = G.fsDescD;\n"
-		+ "  } else { passDesc = G.fsDescNoD; }\n"
-		+ "  passDesc.colorAttachments = atts;\n"
-		+ "  var p = G.encoder().beginRenderPass(passDesc);\n"
-		+ "  for (i = 0; i < n; i++) { atts[i] = null; pool[i].view = null; }\n"
-		+ "  if (dv) { G.fsDepthPool.view = null; }\n"
-		+ "  if (firstView && firstView.__tex && w > 0 && h > 0 && (w < firstView.__tex.width || h < firstView.__tex.height)) {\n"
-		+ "    var vw = Math.min(w, firstView.__tex.width), vh2 = Math.min(h, firstView.__tex.height);\n"
-		+ "    p.setViewport(0, 0, vw, vh2, 0, 1); p.setScissorRect(0, 0, vw, vh2);\n"
-		+ "  }\n"
-		+ "  p.setPipeline(pipe);\n"
-		+ "  if (bg) {\n"
-		+ "    var dc = bg.__dynCount || 0;\n"
-		+ "    if (dc > 0 && dynOff >= 0) {\n"
-		+ "      G.u32[0] = dynOff >>> 0;\n"
-		+ "      for (var di = 1; di < dc; di++) { G.u32[di] = 0; }\n"
-		+ "      p.setBindGroup(0, bg, G.u32, 0, dc);\n"
-		+ "    } else {\n"
-		+ "      p.setBindGroup(0, bg);\n"
-		+ "    }\n"
-		+ "  }\n"
-		+ "  p.draw(3, 1, 0, 0);\n"
-		+ "  p.end();\n"
 		+ "  G.passes++; G.draws++;\n"
 		+ "};\n"
 		+ "G.packFullscreenDrawViews = function (pipeHandle, bgHandle, dynOff, v0, v1, v2, v3, v4, v5, v6, v7, count, clearFlags, depthView, w, h) {\n"

@@ -856,14 +856,28 @@ public final class GlApi {
 		gl.clearDepth((float)depth);
 	}
 	public static void glClearBufferfv(int buffer, int drawbuffer, FloatBuffer value) {
-		float[] v = new float[value.remaining()];
-		for (int i = 0; i < v.length; i++) {
-			v[i] = value.get(value.position() + i);
+		int n = value.remaining();
+		int pos = value.position();
+		if (n == 4) {
+			jsClearBufferfv4(gl, buffer, drawbuffer, value.get(pos), value.get(pos + 1), value.get(pos + 2), value.get(pos + 3));
+		} else if (n == 1) {
+			jsClearBufferfv1(gl, buffer, drawbuffer, value.get(pos));
+		} else {
+			float[] v = new float[n];
+			for (int i = 0; i < v.length; i++) {
+				v[i] = value.get(pos + i);
+			}
+			gl.clearBufferfv(buffer, drawbuffer, v);
 		}
-		gl.clearBufferfv(buffer, drawbuffer, v);
 	}
 	public static void glClearBufferfv(int buffer, int drawbuffer, float[] value) {
-		gl.clearBufferfv(buffer, drawbuffer, value);
+		if (value.length == 4) {
+			jsClearBufferfv4(gl, buffer, drawbuffer, value[0], value[1], value[2], value[3]);
+		} else if (value.length == 1) {
+			jsClearBufferfv1(gl, buffer, drawbuffer, value[0]);
+		} else {
+			gl.clearBufferfv(buffer, drawbuffer, value);
+		}
 		if (DEBUG_GL_ERRORS) probe("glClearBufferfv(buffer=" + buffer + ", drawbuffer=" + drawbuffer + ", n=" + value.length + ")");
 	}
 	public static void glClearBufferiv(int buffer, int drawbuffer, int[] value) {
@@ -883,6 +897,12 @@ public final class GlApi {
 		jsClearBufferuiv4(gl, buffer, drawbuffer, value[0], value[1], value[2], value[3]);
 		if (DEBUG_GL_ERRORS) probe("glClearBufferuiv(buffer=" + buffer + ", drawbuffer=" + drawbuffer + ")");
 	}
+	@JSBody(params = {"gl", "buffer", "drawbuffer", "v0", "v1", "v2", "v3"}, script =
+		"var a = gl.__cbf4 || (gl.__cbf4 = new Float32Array(4)); a[0] = v0; a[1] = v1; a[2] = v2; a[3] = v3; gl.clearBufferfv(buffer, drawbuffer, a);")
+	private static native void jsClearBufferfv4(WebGL2RenderingContext gl, int buffer, int drawbuffer, float v0, float v1, float v2, float v3);
+	@JSBody(params = {"gl", "buffer", "drawbuffer", "v0"}, script =
+		"var a = gl.__cbf1 || (gl.__cbf1 = new Float32Array(1)); a[0] = v0; gl.clearBufferfv(buffer, drawbuffer, a);")
+	private static native void jsClearBufferfv1(WebGL2RenderingContext gl, int buffer, int drawbuffer, float v0);
 	@JSBody(params = {"gl", "buffer", "drawbuffer", "v0", "v1", "v2", "v3"}, script =
 		"var a = gl.__cbi4 || (gl.__cbi4 = new Int32Array(4)); a[0] = v0; a[1] = v1; a[2] = v2; a[3] = v3; gl.clearBufferiv(buffer, drawbuffer, a);")
 	private static native void jsClearBufferiv4(WebGL2RenderingContext gl, int buffer, int drawbuffer, int v0, int v1, int v2, int v3);
@@ -1705,7 +1725,11 @@ public final class GlApi {
 			churnBindSkipped++;
 			return true;
 		}
-		drawBuffersByFramebuffer[fb] = bufs.clone();
+		if (shadow != null && shadow.length == bufs.length) {
+			System.arraycopy(bufs, 0, shadow, 0, bufs.length);
+		} else {
+			drawBuffersByFramebuffer[fb] = bufs.clone();
+		}
 		return false;
 	}
 	public static int glCheckFramebufferStatus(int target) { return gl.checkFramebufferStatus(target); }
@@ -1717,13 +1741,14 @@ public final class GlApi {
 		gl.blitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
 		if (DEBUG_GL_ERRORS) probe("glBlitFramebuffer(" + srcX0 + "," + srcY0 + "," + srcX1 + "," + srcY1 + " -> " + dstX0 + "," + dstY0 + "," + dstX1 + "," + dstY1 + ")");
 	}
-	private static final int[] oneInvalidateAttachment = new int[1];
+	@JSBody(params = {"gl", "target", "attachment"}, script =
+		"var a = gl.__inv1 || (gl.__inv1 = [0]); a[0] = attachment; gl.invalidateFramebuffer(target, a);")
+	private static native void jsInvalidateFramebuffer1(WebGL2RenderingContext gl, int target, int attachment);
 	public static void glInvalidateFramebuffer(int target, int attachment) {
 		if (!bindFilter) {
 			return;
 		}
-		oneInvalidateAttachment[0] = attachment;
-		gl.invalidateFramebuffer(target, oneInvalidateAttachment);
+		jsInvalidateFramebuffer1(gl, target, attachment);
 	}
 	public static void glInvalidateDrawDepth() {
 		if (bindFilter && drawFramebuffer != 0) {
@@ -1733,10 +1758,33 @@ public final class GlApi {
 	public static boolean canInvalidatePresentedColor() {
 		return bindFilter && !captureMode;
 	}
+	@JSBody(params = {"gl", "b0"}, script =
+		"var a = gl.__db1 || (gl.__db1 = [0]); a[0] = b0; gl.drawBuffers(a);")
+	private static native void jsDrawBuffers1(WebGL2RenderingContext gl, int b0);
+	@JSBody(params = {"gl", "n", "b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"}, script =
+		"var m = gl.__db || (gl.__db = {}); var a = m[n] || (m[n] = new Array(n));"
+		+ " if (n > 0) a[0] = b0; if (n > 1) a[1] = b1; if (n > 2) a[2] = b2; if (n > 3) a[3] = b3;"
+		+ " if (n > 4) a[4] = b4; if (n > 5) a[5] = b5; if (n > 6) a[6] = b6; if (n > 7) a[7] = b7;"
+		+ " gl.drawBuffers(a);")
+	private static native void jsDrawBuffersN(WebGL2RenderingContext gl, int n, int b0, int b1, int b2, int b3, int b4, int b5, int b6, int b7);
+	private static void submitDrawBuffers(final int[] bufs) {
+		int n = bufs.length;
+		if (n == 1) {
+			jsDrawBuffers1(gl, bufs[0]);
+		} else if (n <= 8) {
+			jsDrawBuffersN(
+				gl, n,
+				n > 0 ? bufs[0] : 0, n > 1 ? bufs[1] : 0, n > 2 ? bufs[2] : 0, n > 3 ? bufs[3] : 0,
+				n > 4 ? bufs[4] : 0, n > 5 ? bufs[5] : 0, n > 6 ? bufs[6] : 0, n > 7 ? bufs[7] : 0
+			);
+		} else {
+			gl.drawBuffers(bufs);
+		}
+	}
 	private static final int[] oneDrawBuffer = new int[1];
-	public static void glDrawBuffer(int buf) { if (legacyChurn) { churnSink = new int[]{buf}; } oneDrawBuffer[0] = buf; if (!sameDrawBuffers(oneDrawBuffer)) { gl.drawBuffers(oneDrawBuffer); } }
-	public static void glDrawBuffers(int[] bufs) { if (!sameDrawBuffers(bufs)) { gl.drawBuffers(bufs); } }
-	public static void glDrawBuffers(int buf) { if (legacyChurn) { churnSink = new int[]{buf}; } oneDrawBuffer[0] = buf; if (!sameDrawBuffers(oneDrawBuffer)) { gl.drawBuffers(oneDrawBuffer); } }
+	public static void glDrawBuffer(int buf) { if (legacyChurn) { churnSink = new int[]{buf}; } oneDrawBuffer[0] = buf; if (!sameDrawBuffers(oneDrawBuffer)) { jsDrawBuffers1(gl, buf); } }
+	public static void glDrawBuffers(int[] bufs) { if (!sameDrawBuffers(bufs)) { submitDrawBuffers(bufs); } }
+	public static void glDrawBuffers(int buf) { if (legacyChurn) { churnSink = new int[]{buf}; } oneDrawBuffer[0] = buf; if (!sameDrawBuffers(oneDrawBuffer)) { jsDrawBuffers1(gl, buf); } }
 
 	public static int glCreateShader(int type) {
 		int shader = register(shaders, gl.createShader(type));
@@ -1946,21 +1994,73 @@ public final class GlApi {
 	private static float[] matrixValues(float[] value, int elements) {
 		return value.length % elements == 0 ? value : java.util.Arrays.copyOf(value, value.length / elements * elements);
 	}
+	@JSBody(params = {"gl", "loc", "m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"}, script =
+		"var a = gl.__m3 || (gl.__m3 = new Float32Array(9));"
+		+ " a[0]=m0; a[1]=m1; a[2]=m2; a[3]=m3; a[4]=m4; a[5]=m5; a[6]=m6; a[7]=m7; a[8]=m8;"
+		+ " gl.uniformMatrix3fv(loc, false, a);")
+	private static native void jsUniformMatrix3fv(WebGL2RenderingContext gl, WebGLUniformLocation loc,
+		float m0, float m1, float m2, float m3, float m4, float m5, float m6, float m7, float m8);
+	@JSBody(params = {"gl", "loc", "m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10", "m11", "m12", "m13", "m14", "m15"}, script =
+		"var a = gl.__m4 || (gl.__m4 = new Float32Array(16));"
+		+ " a[0]=m0; a[1]=m1; a[2]=m2; a[3]=m3; a[4]=m4; a[5]=m5; a[6]=m6; a[7]=m7;"
+		+ " a[8]=m8; a[9]=m9; a[10]=m10; a[11]=m11; a[12]=m12; a[13]=m13; a[14]=m14; a[15]=m15;"
+		+ " gl.uniformMatrix4fv(loc, false, a);")
+	private static native void jsUniformMatrix4fv(WebGL2RenderingContext gl, WebGLUniformLocation loc,
+		float m0, float m1, float m2, float m3, float m4, float m5, float m6, float m7,
+		float m8, float m9, float m10, float m11, float m12, float m13, float m14, float m15);
 	public static void glUniformMatrix3fv(int location, boolean transpose, FloatBuffer value) {
 		checkMatrixTranspose(transpose);
-		if (location >= 0 && value.remaining() >= 9) gl.uniformMatrix3fv(uniformLocation(location), false, matrixValues(value, 9));
+		int rem = value.remaining();
+		if (location < 0 || rem < 9) return;
+		if (rem < 18) {
+			int p = value.position();
+			jsUniformMatrix3fv(gl, uniformLocation(location),
+				value.get(p), value.get(p + 1), value.get(p + 2),
+				value.get(p + 3), value.get(p + 4), value.get(p + 5),
+				value.get(p + 6), value.get(p + 7), value.get(p + 8));
+		} else {
+			gl.uniformMatrix3fv(uniformLocation(location), false, matrixValues(value, 9));
+		}
 	}
 	public static void glUniformMatrix3fv(int location, boolean transpose, float[] value) {
 		checkMatrixTranspose(transpose);
-		if (location >= 0 && value.length >= 9) gl.uniformMatrix3fv(uniformLocation(location), false, matrixValues(value, 9));
+		if (location < 0 || value.length < 9) return;
+		if (value.length < 18) {
+			jsUniformMatrix3fv(gl, uniformLocation(location),
+				value[0], value[1], value[2],
+				value[3], value[4], value[5],
+				value[6], value[7], value[8]);
+		} else {
+			gl.uniformMatrix3fv(uniformLocation(location), false, matrixValues(value, 9));
+		}
 	}
 	public static void glUniformMatrix4fv(int location, boolean transpose, FloatBuffer value) {
 		checkMatrixTranspose(transpose);
-		if (location >= 0 && value.remaining() >= 16) gl.uniformMatrix4fv(uniformLocation(location), false, matrixValues(value, 16));
+		int rem = value.remaining();
+		if (location < 0 || rem < 16) return;
+		if (rem < 32) {
+			int p = value.position();
+			jsUniformMatrix4fv(gl, uniformLocation(location),
+				value.get(p), value.get(p + 1), value.get(p + 2), value.get(p + 3),
+				value.get(p + 4), value.get(p + 5), value.get(p + 6), value.get(p + 7),
+				value.get(p + 8), value.get(p + 9), value.get(p + 10), value.get(p + 11),
+				value.get(p + 12), value.get(p + 13), value.get(p + 14), value.get(p + 15));
+		} else {
+			gl.uniformMatrix4fv(uniformLocation(location), false, matrixValues(value, 16));
+		}
 	}
 	public static void glUniformMatrix4fv(int location, boolean transpose, float[] value) {
 		checkMatrixTranspose(transpose);
-		if (location >= 0 && value.length >= 16) gl.uniformMatrix4fv(uniformLocation(location), false, matrixValues(value, 16));
+		if (location < 0 || value.length < 16) return;
+		if (value.length < 32) {
+			jsUniformMatrix4fv(gl, uniformLocation(location),
+				value[0], value[1], value[2], value[3],
+				value[4], value[5], value[6], value[7],
+				value[8], value[9], value[10], value[11],
+				value[12], value[13], value[14], value[15]);
+		} else {
+			gl.uniformMatrix4fv(uniformLocation(location), false, matrixValues(value, 16));
+		}
 	}
 	public static void glUniform1i(int location, int v0) {
 		if (location >= 0) {

@@ -33,6 +33,8 @@ import net.minecraft.client.renderer.state.GameRenderState;
 import net.minecraft.client.web.WebSaves;
 import net.minecraft.client.web.WebZipPack;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 import org.joml.Matrix4f;
 import org.teavm.jso.JSBody;
 import org.teavm.jso.JSFunctor;
@@ -63,7 +65,8 @@ public final class ShaderPacks {
 	private static boolean loadedSelection;
 	private static ShaderPackBackend runtime;
 	private static ShaderUniforms uniforms;
-	private static String builtFor; // "<pack>|<dimension>"
+	private static String builtForName;
+	private static ResourceKey<Level> builtForDimension;
 	private static String status = "";
 	private static final List<String> lastLog = new ArrayList<>();
 	private static Runnable onAdded;
@@ -469,23 +472,13 @@ public final class ShaderPacks {
 		setTagging(false);
 		nextIdbToken++;
 		boolean closedAny = false;
-		if (job != null) {
-			if (job.runtime != null) {
-				job.runtime.close();
-				closedAny = true;
-			}
-			job = null;
-		}
-		if (runtime != null) {
-			runtime.close();
-			closedAny = true;
-		}
-		if (closedAny) {
-			maybeResyncGlState();
-		}
+		ShaderPackBackend jobRt = job != null ? job.runtime : null;
+		job = null;
+		ShaderPackBackend activeRt = runtime;
 		runtime = null;
 		uniforms = null;
-		builtFor = null;
+		builtForName = null;
+		builtForDimension = null;
 		uniformsUpdatedBeforeLevel = false;
 		reloadHintShown = false;
 		targetBytesLogged = false;
@@ -493,6 +486,28 @@ public final class ShaderPacks {
 		shadowScissor = 0;
 		rebind = false;
 		dirtyPass = false;
+		try {
+			if (jobRt != null) {
+				closedAny = true;
+				try {
+					jobRt.close();
+				} catch (Throwable t) {
+					System.err.println("[shaderpack] failed to close pending runtime: " + t);
+				}
+			}
+			if (activeRt != null) {
+				closedAny = true;
+				try {
+					activeRt.close();
+				} catch (Throwable t) {
+					System.err.println("[shaderpack] failed to close active runtime: " + t);
+				}
+			}
+		} finally {
+			if (closedAny) {
+				maybeResyncGlState();
+			}
+		}
 	}
 
 	/**
@@ -500,7 +515,7 @@ public final class ShaderPacks {
 	 * 100-300 MB of FBOs and colortex targets are released and per-world state is reset cleanly.
 	 */
 	public static void onNoLevel() {
-		if (runtime != null || job != null || builtFor != null) {
+		if (runtime != null || job != null || builtForName != null) {
 			unload();
 			if (selected != null) {
 				status = "Loads when the world is drawn";
@@ -541,12 +556,12 @@ public final class ShaderPacks {
 		if (!webgpu && !GlApi.ready()) {
 			return;
 		}
-		String dimension = mc.level.dimension().identifier().toString();
-		String key = name + "|" + dimension;
-		if (!key.equals(builtFor)) {
+		ResourceKey<Level> dimKey = mc.level.dimension();
+		if (dimKey != builtForDimension || !name.equals(builtForName)) {
 			unload();
-			builtFor = key;
-			job = begin(name, dimension);
+			builtForName = name;
+			builtForDimension = dimKey;
+			job = begin(name, dimKey.identifier().toString());
 		}
 		if (job != null) {
 			// the pack is still being built or warmed up: one step per frame while vanilla keeps drawing
@@ -596,7 +611,7 @@ public final class ShaderPacks {
 			return;
 		}
 		Minecraft mc = Minecraft.getInstance();
-		if (mc.level == null || !(mc.level.dimension().identifier().toString()).equals(builtFor == null ? "" : builtFor.substring(builtFor.indexOf('|') + 1))) {
+		if (mc.level == null || mc.level.dimension() != builtForDimension) {
 			return; // a dimension change rebuilds in afterLevel first
 		}
 		com.mojang.blaze3d.pipeline.RenderTarget main = gameRenderer.mainRenderTarget();

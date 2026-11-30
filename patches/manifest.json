@@ -774,7 +774,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/renderer/GameRenderer.java",
           "edits": "twins/net/minecraft/client/renderer/GameRenderer.json",
-          "sha256": "460216b791a4badc16eff9d0fffb7d40e6c84464d103d45bc4a52b0e989811ff"
+          "sha256": "2e1ae7d9814dbb2d29e9cfa603128cfcd8154284051777d4218106ae3382f266"
         }
       ]
     },
@@ -789,7 +789,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/renderer/LevelRenderer.java",
           "edits": "twins/net/minecraft/client/renderer/LevelRenderer.json",
-          "sha256": "ad0b8f5a37c946cc88ac6e55fda7d7c5ac43c08296bbf24ff9120ffbeb4a0775"
+          "sha256": "f61987cf791e0bbe623c352297da23d6e5013f8fa6a947c3f185a8bcdeba93b3"
         }
       ]
     },
@@ -954,7 +954,7 @@
         {
           "path": "port263/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java",
           "edits": "port263/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.json",
-          "sha256": "789d57ccbad8ac0c4707c970a0d29c9c30654834f7f00af7d8ffef7a48c9c2d8"
+          "sha256": "9e89b2611e69e8ad7431a17acc7a6945a163c2d5679fb7462010e559f24b7743"
         }
       ]
     },
@@ -1894,7 +1894,7 @@
         {
           "path": "target_teavm_263/src/main/java/com/mojang/blaze3d/platform/NativeImage.java",
           "edits": "twins/com/mojang/blaze3d/platform/NativeImage.json",
-          "sha256": "68478599d4ff26e4a951d03ae569f5020a547c4fc3020a5d7df7e5187de87a36"
+          "sha256": "9763b2d66e40570b058f86389e237d6f0bdecdb4f77706105295ca1329a6cef4"
         }
       ]
     },
@@ -2124,7 +2124,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/renderer/LightmapRenderStateExtractor.java",
           "edits": "twins/net/minecraft/client/renderer/LightmapRenderStateExtractor.json",
-          "sha256": "bdf39e9cb36fc81d6abf717005366cd4476d06c67105a3ad0858e9b807de7b36"
+          "sha256": "fcdd554ac955d4a1c74dd3d571f88a5c83f89f72140275176a1ee3593eb97d30"
         }
       ]
     },
@@ -2134,7 +2134,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/renderer/PlayerSkinRenderCache.java",
           "edits": "twins/net/minecraft/client/renderer/PlayerSkinRenderCache.json",
-          "sha256": "24da23888f38d8706bcc85af1009b057b2bed6f0bf4185b5e269960f1cb1b71c"
+          "sha256": "63920029b3ca1078ae9b763d211cbc929f6faeeb35b1a18ba53b5b954b0cf29a"
         }
       ]
     },

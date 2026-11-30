@@ -577,8 +577,7 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 		final Map<String, PipelineVariant> variants = new HashMap<>();
 		VanillaRoute lastVarRoute;
 		int lastVarColorCount;
-		String lastVarColorFmt0;
-		String lastVarColorFmt1;
+		final String[] lastVarColorFmts = new String[8];
 		String lastVarDepthFmt;
 		String lastVarDepthCompare;
 		int lastVarFlags;
@@ -3610,18 +3609,24 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 		final String[] colorFmts, final int colorCount, final String depthFmt, final boolean depthWrite,
 		final String depthCompare, final boolean cullEnabled, final boolean vanillaBlend) {
 		int flags = (depthWrite ? 1 : 0) | (cullEnabled ? 2 : 0) | (vanillaBlend ? 4 : 0);
-		String f0 = colorCount > 0 ? colorFmts[0] : null;
-		String f1 = colorCount > 1 ? colorFmts[1] : null;
 		if (pass.lastVarResult != null
 			&& pass.lastVarRoute == route
 			&& pass.lastVarColorCount == colorCount
 			&& pass.lastVarFlags == flags
 			&& pass.lastVarDepthFmt == depthFmt
 			&& pass.lastVarDepthCompare == depthCompare
-			&& pass.lastVarColorFmt0 == f0
-			&& pass.lastVarColorFmt1 == f1
-			&& colorCount <= 2) {
-			return pass.lastVarResult;
+			&& colorCount <= pass.lastVarColorFmts.length) {
+			boolean fmtsMatch = true;
+			String[] cachedFmts = pass.lastVarColorFmts;
+			for (int i = 0; i < colorCount; i++) {
+				if (cachedFmts[i] != colorFmts[i]) {
+					fmtsMatch = false;
+					break;
+				}
+			}
+			if (fmtsMatch) {
+				return pass.lastVarResult;
+			}
 		}
 		String[] defaultBlend = route.blendFactors != null ? route.blendFactors : (vanillaBlend ? ALPHA_BLEND : null);
 		StringBuilder key = new StringBuilder(96);
@@ -3634,11 +3639,12 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 		String k = key.toString();
 		PipelineVariant existing = pass.variants.get(k);
 		if (existing != null) {
-			if (colorCount <= 2) {
+			if (colorCount <= pass.lastVarColorFmts.length) {
 				pass.lastVarRoute = route;
 				pass.lastVarColorCount = colorCount;
-				pass.lastVarColorFmt0 = f0;
-				pass.lastVarColorFmt1 = f1;
+				for (int i = 0; i < colorCount; i++) {
+					pass.lastVarColorFmts[i] = colorFmts[i];
+				}
 				pass.lastVarDepthFmt = depthFmt;
 				pass.lastVarDepthCompare = depthCompare;
 				pass.lastVarFlags = flags;
@@ -3653,11 +3659,12 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 			depthFmt, depthWrite, depthCompare, cullEnabled ? "back" : "none", defaultBlend);
 		PipelineVariant pv = new PipelineVariant(constSlotOut[0]);
 		pass.variants.put(k, pv);
-		if (colorCount <= 2) {
+		if (colorCount <= pass.lastVarColorFmts.length) {
 			pass.lastVarRoute = route;
 			pass.lastVarColorCount = colorCount;
-			pass.lastVarColorFmt0 = f0;
-			pass.lastVarColorFmt1 = f1;
+			for (int i = 0; i < colorCount; i++) {
+				pass.lastVarColorFmts[i] = colorFmts[i];
+			}
 			pass.lastVarDepthFmt = depthFmt;
 			pass.lastVarDepthCompare = depthCompare;
 			pass.lastVarFlags = flags;
@@ -3860,22 +3867,28 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 		return sb.toString();
 	}
 
-	private static boolean bindGroupResourcesAlive(final WgpuPass pass, final int[] key) {
+	private boolean bindGroupResourcesAlive(final WgpuPass pass, final int[] key) {
 		int p = 0;
 		for (int i = 0, n = pass.blocks.length; i < n; i++) {
+			BlockSlot bs = pass.blocks[i];
 			int buf = key[p];
 			p += 3;
-			if (buf > 0 && !WebGpuPackBridge.handleAlive(buf)) {
+			if (bs.blockKind != BLK_PACK_UBO && buf > 0 && buf != this.dummyUboHandle && !WebGpuPackBridge.handleAlive(buf)) {
 				return false;
 			}
 		}
 		for (int i = 0, n = pass.samplers.length; i < n; i++) {
+			SamplerSlot s = pass.samplers[i];
 			int view = key[p++];
 			int samp = key[p++];
-			if (view > 0 && !WebGpuPackBridge.handleAlive(view)) {
+			if (s.semanticKind != K_ATLAS && s.semanticKind != K_LIGHTMAP) {
+				continue;
+			}
+			if (view > 0 && view != this.whiteView && !WebGpuPackBridge.handleAlive(view)) {
 				return false;
 			}
-			if (samp > 0 && !WebGpuPackBridge.handleAlive(samp)) {
+			if (samp > 0 && samp != this.samplerAtlas && samp != this.samplerNearest && samp != this.samplerLinear
+				&& !WebGpuPackBridge.handleAlive(samp)) {
 				return false;
 			}
 		}
@@ -3895,7 +3908,7 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 			List<CachedBindGroup> pruneList = pass.bgCache;
 			for (int i = pruneList.size() - 1; i >= 0; i--) {
 				CachedBindGroup e = pruneList.get(i);
-				if (!bindGroupResourcesAlive(pass, e.key)) {
+				if (!this.bindGroupResourcesAlive(pass, e.key)) {
 					if (pass.lastBg == e) {
 						pass.lastBg = null;
 					}
@@ -4800,7 +4813,7 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 
 	/**
 	 * Converts fullscreen post-processing vertex inputs into vertex-buffer-less {@code gl_VertexID}
-	 * fullscreen triangle synthesis so {@link WebGpuPackBridge#fullscreenDraw} needs zero VBO binds.
+	 * fullscreen triangle synthesis so {@link WebGpuPackBridge#fullscreenDrawViews} needs zero VBO binds.
 	 */
 	private static String prepareFullscreenVertexGlsl(final String vs, final boolean isFinal) {
 		if (vs == null) {

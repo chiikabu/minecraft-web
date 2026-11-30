@@ -421,6 +421,17 @@
 				recycleBuf(buf);
 			}
 		},
+		dispose: function () {
+			jobs.clear();
+			references.clear();
+			resBufs.length = 0;
+			resLens.length = 0;
+			resHead = 0;
+			bufPool.length = 0;
+			for (var i = 0; i < workers.length; i++) {
+				workers[i].inflight = 0;
+			}
+		},
 		note: function (kind, a, b) {
 			if (kind === 1) { stats.submitted++; }
 			else if (kind === 2) {

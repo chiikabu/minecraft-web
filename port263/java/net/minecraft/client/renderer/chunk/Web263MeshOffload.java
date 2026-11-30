@@ -79,6 +79,9 @@ public final class Web263MeshOffload {
       void take(long address);
 
       void note(int kind, int a, int b);
+
+      default void onDispose() {
+      }
    }
 
    public interface Job {
@@ -271,6 +274,50 @@ public final class Web263MeshOffload {
       Bridge b = bridge;
       if (b != null) {
          b.note(NOTE_PARKED, parked.size(), 0);
+      }
+   }
+
+   public static void onDispose() {
+      epoch++;
+      epochCompiler = null;
+      pending.clear();
+      parked.clear();
+      current = null;
+      java.util.Arrays.fill(stencilChunks, null);
+      java.util.Arrays.fill(stencilColBiome, null);
+      java.util.Arrays.fill(col2dBiome, null);
+      java.util.Arrays.fill(tint2dSlotSource, null);
+      for (int s = 0; s < TINT2D_SLOTS; s++) {
+         java.util.Arrays.fill(tint2dSlotBiomeKey[s], null);
+         tint2dSlotBiomeCount[s] = 0;
+      }
+      if (resultAddress != 0L) {
+         MemoryUtil.nmemFree(resultAddress);
+         resultAddress = 0L;
+         resultCapacity = 0;
+      }
+      if (jobAddress != 0L) {
+         MemoryUtil.nmemFree(jobAddress);
+         jobAddress = 0L;
+      }
+      if (defAddress != 0L) {
+         MemoryUtil.nmemFree(defAddress);
+         defAddress = 0L;
+         defCapacity = 0;
+         defLength = 0;
+      }
+      if (referenceAddress != 0L) {
+         MemoryUtil.nmemFree(referenceAddress);
+         referenceAddress = 0L;
+         referenceCapacity = 0;
+      }
+      if (verifyPack != null) {
+         verifyPack.close();
+         verifyPack = null;
+      }
+      Bridge b = bridge;
+      if (b != null) {
+         b.onDispose();
       }
    }
 
