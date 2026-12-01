@@ -78,7 +78,7 @@ PAGE_FILES = ("index.html", "minecraft-web.css", "minecraft-web-net.js", "minecr
               "minecraft-web-touch.js", "minecraft-web-mesh.js", "minecraft-web-mesh-worker.js",
               "minecraft-web-simd-kernels.js",
               "minecraft-web-jvm-translator.js", "minecraft-web-jvm-bridge.js",
-              "minecraft-web-modrinth.js", "minecraft-web-wgsl.js")
+              "minecraft-web-modrinth.js", "minecraft-web-wgsl.js", "minecraft-web-updater.js")
 ENGINE_FILES = ("classes263.wasm", "classes263.wasm-runtime.js")
 WGSL_TRANSLATOR_WASM = "minecraft_web_wgsl.wasm"
 
@@ -577,7 +577,32 @@ def stage_page(args, jar, out, work):
     wgsl_wasm = find_wgsl_translator_wasm(getattr(args, "wgsl_translator_wasm", None), args.engine)
     if wgsl_wasm:
         shutil.copyfile(wgsl_wasm, engine / WGSL_TRANSLATOR_WASM)
+    app_ver_src = REPO / "webcraft-version.json"
+    app_ver_meta = {}
+    if app_ver_src.is_file():
+        app_ver_bytes = app_ver_src.read_bytes().replace(b"\r\n", b"\n")
+        (out / "webcraft-version.json").write_bytes(app_ver_bytes)
+        try:
+            app_ver_meta = json.loads(app_ver_bytes.decode("utf-8"))
+        except Exception as err:
+            raise StageError("webcraft-version.json is invalid JSON: %s" % err)
     html = (out / "index.html").read_text(encoding="utf-8")
+    if app_ver_meta:
+        meta_pairs = (
+            ("webcraft-version", app_ver_meta.get("version", "")),
+            ("webcraft-update-feed", app_ver_meta.get("feedUrl", "")),
+            ("webcraft-download-url", app_ver_meta.get("downloadUrl", "")),
+            ("webcraft-offline-url", app_ver_meta.get("offlineHtmlUrl", "")),
+        )
+        for mname, mval in meta_pairs:
+            if mval:
+                safe_val = str(mval).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+                html = re.sub(
+                    r'(<meta\s+name="' + re.escape(mname) + r'"\s+content=")[^"]*(")',
+                    lambda m, v=safe_val: m.group(1) + v + m.group(2),
+                    html,
+                )
+        (out / "index.html").write_text(html, encoding="utf-8")
     for needle in ("id=\"boot\"", "__minecraftInstallWebStore"):
         if needle not in html:
             raise StageError("index.html is not the shard launcher (%s missing)" % needle)

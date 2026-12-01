@@ -8,6 +8,10 @@
 	<meta name="theme-color" content="#ef323d" />
 	<meta name="description" content="webcraft — Minecraft: Java Edition 26.3 in your browser." />
 	<meta name="author" content="chiikabu (github.com/chiikabu)" />
+	<meta name="webcraft-version" content="26.3.1" />
+	<meta name="webcraft-update-feed" content="https://raw.githubusercontent.com/chiikabu/webcraft/main/webcraft-version.json" />
+	<meta name="webcraft-download-url" content="https://github.com/chiikabu/webcraft/releases/latest" />
+	<meta name="webcraft-offline-url" content="https://github.com/chiikabu/webcraft/releases/latest/download/webcraft-26.3.html" />
 	<link rel="icon" href="favicon.png" />
 	<script>
 		(function () {
@@ -1015,6 +1019,11 @@
 						if (typeof window.__minecraftDeliverWorkerStructures === "function") {
 							window.__minecraftDeliverWorkerStructures();
 						}
+						loadScriptsOrdered(["minecraft-web-updater.js"]).then(function () {
+							if (window.WebcraftUpdater && typeof window.WebcraftUpdater.checkNow === "function") {
+								window.WebcraftUpdater.checkNow(false);
+							}
+						}).catch(function () {});
 					}
 					var idbMaintenanceDone = false;
 					function runPostBootIdbMaintenance() {

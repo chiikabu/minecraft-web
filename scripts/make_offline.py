@@ -90,6 +90,7 @@ PACKED_SCRIPTS = (
     ("js_mesh_worker", "minecraft-web-mesh-worker.js"),
     ("js_simd_kernels", "minecraft-web-simd-kernels.js"),
     ("js_wgsl", "minecraft-web-wgsl.js"),
+    ("js_updater", "minecraft-web-updater.js"),
 )
 FORMATS = ("html", "xhtml", "xml", "svg")
 VARIANTS = {"sound": "sfx", "silent": "none"}
@@ -1251,6 +1252,8 @@ BOOT = r""""use strict";
 				}
 			};
 			packedModrinth = (rest.js_modrinth && rest.js_modrinth.length) ? rest.js_modrinth.slice() : null;
+			var packedUpdater = (rest.js_updater && rest.js_updater.length) ? rest.js_updater.slice() : null;
+			window.__minecraftOfflineMode = true;
 			window.__minecraftEnsureModrinth = function () {
 				if (window.MinecraftWebModrinth) { return Promise.resolve(true); }
 				try {
@@ -1446,6 +1449,15 @@ BOOT = r""""use strict";
 				offlineTitleNotified = true;
 				if (typeof window.__minecraftNotifyWorkerTitle === "function") {
 					window.__minecraftNotifyWorkerTitle();
+				}
+				if (packedUpdater) {
+					try {
+						(0, eval)(td.decode(packedUpdater));
+						packedUpdater = null;
+						if (window.WebcraftUpdater && typeof window.WebcraftUpdater.checkNow === "function") {
+							window.WebcraftUpdater.checkNow(false);
+						}
+					} catch (uErr) {}
 				}
 			}
 			var offlineCacheFlushed = false;
@@ -2113,6 +2125,18 @@ def render(fmt, parts, archive, variant, html_encoding="b122"):
         css = re.sub(r"[^\x00-\x7f]", lambda m: "\\%x " % ord(m.group(0)), css)
     style = "<style>%s</style>" % (("/*" + cdata("*/\n" + css + "\n/*") + "*/") if xml else "\n" + css + "\n")
     charset = "windows-1252" if use_win1252 else "UTF-8"
+    def _xml_attr(val):
+        return str(val).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+
+    app_ver_info = {}
+    for candidate in (os.path.join(SRC, "webcraft-version.json"), os.path.join(REPO, "webcraft-version.json")):
+        if os.path.isfile(candidate):
+            try:
+                app_ver_info = json.loads(text(candidate))
+            except Exception:
+                app_ver_info = {}
+            break
+
     head = [
         '<meta charset="%s" />' % charset,
         '<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />',
@@ -2122,6 +2146,14 @@ def render(fmt, parts, archive, variant, html_encoding="b122"):
         '<meta name="minecraft-build" content="%s" />' % build_tag,
         '<meta name="minecraft-cache-key" content="%s" />' % cache_key,
     ]
+    if app_ver_info.get("version"):
+        head.append('<meta name="webcraft-version" content="%s" />' % _xml_attr(app_ver_info["version"]))
+    if app_ver_info.get("feedUrl"):
+        head.append('<meta name="webcraft-update-feed" content="%s" />' % _xml_attr(app_ver_info["feedUrl"]))
+    if app_ver_info.get("downloadUrl"):
+        head.append('<meta name="webcraft-download-url" content="%s" />' % _xml_attr(app_ver_info["downloadUrl"]))
+    if app_ver_info.get("offlineHtmlUrl"):
+        head.append('<meta name="webcraft-offline-url" content="%s" />' % _xml_attr(app_ver_info["offlineHtmlUrl"]))
     if archive["meta"].get("hasStructures"):
         head.append('<meta name="minecraft-has-structures" content="1" />')
     head.extend([
