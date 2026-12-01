@@ -91,7 +91,7 @@ public final class WebServerMain {
 			WebWorkerNet.announceWorkerReady();
 			System.out.println("[26.3-server] worker realm READY; /saves restored, channels live");
 			pushWorldList();
-			WebWorkerServer.startPrewarm();
+			WebWorkerServer.scheduleFallbackPrewarm(4000);
 			wake();
 		} catch (Throwable e) {
 			WebWorkerNet.announceWorkerFailed(e);

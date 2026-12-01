@@ -1186,6 +1186,17 @@
         }
       ]
     },
+    "net/minecraft/client/particle/ParticleResources": {
+      "raw": "87a1d0a492162fd51cea210f41f3762b2dad2a0250d585126352a841a03bf5d8",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "target_teavm_263/src/main/java/net/minecraft/client/particle/ParticleResources.java",
+          "edits": "twins/net/minecraft/client/particle/ParticleResources.json",
+          "sha256": "c99481386bf00d4c1b0fdb1f09c1b1210ed94305644e8b92e418bd3d5bf8ef2d"
+        }
+      ]
+    },
     "net/minecraft/client/particle/QuadParticleGroup": {
       "raw": "8277b9c7ded81d4242b19c7a773505cbceb80fe58e223e25509aef497b3bfa62",
       "outputs": [
@@ -1735,7 +1746,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/resources/model/sprite/AtlasManager.java",
           "edits": "twins/net/minecraft/client/resources/model/sprite/AtlasManager.json",
-          "sha256": "9f9baeb06a8a9ab96f369e48c83989d1687928f0ff33a490aac187670039162f"
+          "sha256": "763755056eb5ca0e771e68faef01f2681d2d4ce63e23f3b636107982d8e3d634"
         }
       ]
     },

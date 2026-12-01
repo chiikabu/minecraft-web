@@ -93,14 +93,19 @@ def main():
         parts.append(data)
     assets = b"".join(parts)
     index_json = compact(out_index)
-    (site / "assets.bin.gz").write_bytes(gzip.compress(assets, 6))
-    (site / "assets_index.json.gz").write_bytes(gzip.compress(index_json, 6))
+    (site / "assets.bin.gz").write_bytes(gzip.compress(assets, 9, mtime=0))
+    (site / "assets_index.json.gz").write_bytes(gzip.compress(index_json, 9, mtime=0))
     meta_path = site / "shard_meta.json"
     meta = json.loads(meta_path.read_text())
     meta["indexSha256"] = sha256(index_json)
     meta["assetsSha256"] = sha256(assets)
     meta["hasWgsl"] = True
     meta_path.write_bytes(compact(meta) + b"\n")
+    for base_name in ("shard_meta.json", "assets.bin.gz", "assets_index.json.gz"):
+        for ext in (".br", ".gz", ".zst"):
+            sibling = site / (base_name + ext)
+            if sibling.is_file():
+                sibling.unlink()
     print("added %d WGSL files to %s (assets %d bytes)" % (added, site, len(assets)))
 
 

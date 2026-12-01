@@ -36,6 +36,7 @@ public class WebPackResources implements PackResources {
 	private static Int8Array jsBundle;
 	private static Int8Array jsStructBundle;
 	private static boolean audioMerged;
+	private static boolean structuresMerged;
 	private static @Nullable Map<String, String> lazyAssets;
 	private static final LruByteCache<String, byte[]> LAZY_CACHE =
 		new LruByteCache<>(4L * 1024L * 1024L, bytes -> bytes.length);
@@ -54,6 +55,39 @@ public class WebPackResources implements PackResources {
 
 	public static void preload() {
 		index();
+		if (hasPendingStructuresPromise()) {
+			registerStructuresArrived(WebPackResources::ensureStructuresMerged);
+		}
+	}
+
+	public static void ensureStructuresMerged() {
+		if (structuresMerged) {
+			return;
+		}
+		if (index == null) {
+			index();
+			return;
+		}
+		if (hasEmbeddedStructures()) {
+			mergeEmbeddedStructures();
+		}
+	}
+
+	public static boolean structuresPending() {
+		ensureStructuresMerged();
+		return !structuresMerged && hasPendingStructuresPromise();
+	}
+
+	public static void awaitStructures(final Runnable onReady) {
+		ensureStructuresMerged();
+		if (structuresMerged || !hasPendingStructuresPromise()) {
+			onReady.run();
+			return;
+		}
+		requestAndAwaitStructures(() -> {
+			ensureStructuresMerged();
+			onReady.run();
+		});
 	}
 
 	public static void ensureAudioIndexed() {
@@ -120,11 +154,15 @@ public class WebPackResources implements PackResources {
 	}
 
 	private static void mergeEmbeddedStructures() {
+		if (structuresMerged) {
+			return;
+		}
 		IndexJs parsed = parseEmbeddedStructuresIndex();
 		jsStructBundle = decodeEmbeddedStructuresBundle();
 		if (parsed == null || jsStructBundle == null) {
 			return;
 		}
+		structuresMerged = true;
 		int[] sOff = parsed.getOffsets().copyToJavaArray();
 		int[] sLen = parsed.getLengths().copyToJavaArray();
 		String[] sPaths = splitLines(parsed.getJoinedPaths(), sOff.length);
@@ -163,6 +201,26 @@ public class WebPackResources implements PackResources {
 		lengths = out == l.length ? l : Arrays.copyOf(l, out);
 		System.out.println("[26.3-web] structures.bin: " + sPaths.length + " structures (" + jsStructBundle.getLength() + " bytes)");
 	}
+
+	@org.teavm.jso.JSFunctor
+	private interface VoidCb extends JSObject {
+		void run();
+	}
+
+	@JSBody(params = {}, script = "return !!(globalThis.__minecraftStructuresPending && globalThis.__minecraftStructuresPromise);")
+	private static native boolean hasPendingStructuresPromise();
+
+	@JSBody(params = { "cb" }, script = "globalThis.__minecraftOnStructuresArrived = cb;")
+	private static native void registerStructuresArrived(VoidCb cb);
+
+	@JSBody(params = { "cb" }, script =
+		"if (!globalThis.__minecraftStructuresPending || !globalThis.__minecraftStructuresPromise) { cb(); return; }"
+		+ "if (!globalThis.__minecraftStructuresRequested) {"
+		+ "  globalThis.__minecraftStructuresRequested = true;"
+		+ "  try { self.postMessage({ __minecraftNeedStructures: true }); } catch (e) {}"
+		+ "}"
+		+ "Promise.resolve(globalThis.__minecraftStructuresPromise).then(function () { cb(); }, function () { cb(); });")
+	private static native void requestAndAwaitStructures(VoidCb cb);
 
 	private static void mergeExternal() {
 		merge(WebLang.assetPaths());
@@ -242,8 +300,15 @@ public class WebPackResources implements PackResources {
 		+ " && (typeof __minecraftAssetsBinRaw !== 'undefined' || typeof __minecraftAssetsBin !== 'undefined');")
 	private static native boolean hasEmbedded();
 
-	@JSBody(params = {}, script = "var o = __minecraftAssetsIndex;"
+	@JSBody(params = {}, script = "var pre = globalThis.__minecraftParsedAssetsIndex;"
+		+ "if (pre && typeof pre.joinedPaths === 'string' && pre.sortedOffs && pre.sortedLens) {"
+		+ "  globalThis.__minecraftParsedAssetsIndex = undefined;"
+		+ "  globalThis.__minecraftAssetsIndex = undefined;"
+		+ "  return { joinedPaths: pre.joinedPaths, offsets: pre.sortedOffs, lengths: pre.sortedLens };"
+		+ "}"
+		+ "var o = __minecraftAssetsIndex;"
 		+ "globalThis.__minecraftAssetsIndex = undefined;"
+		+ "globalThis.__minecraftParsedAssetsIndex = undefined;"
 		+ "if (typeof o === 'string') { o = JSON.parse(o); }"
 		+ "var k = Object.keys(o), n = k.length, off = new Int32Array(n), len = new Int32Array(n);"
 		+ "var sorted = true, cur = 0;"

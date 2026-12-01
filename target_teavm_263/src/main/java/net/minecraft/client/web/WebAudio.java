@@ -49,21 +49,30 @@ public final class WebAudio {
 
 	private static Map<String, String> hashes() {
 		if (hashes == null) {
-			Map<String, String> map = new HashMap<>();
 			SoundIndexJs parsed = fetchIndex();
+			Map<String, String> map;
 			if (parsed != null) {
-				JSArrayReader<JSString> keys = parsed.getPaths();
-				JSArrayReader<JSString> values = parsed.getHashes();
-				int count = keys.getLength();
+				int count = parsed.getCount();
+				map = new HashMap<>(count > 0 ? (count * 4 / 3) + 1 : 4);
 				String[] paths = new String[count + 1];
 				paths[0] = MANIFEST;
+				String joinedKeys = parsed.getJoinedPaths();
+				String joinedVals = parsed.getJoinedHashes();
+				int kPos = 0, kLen = joinedKeys.length();
+				int vPos = 0, vLen = joinedVals.length();
 				for (int i = 0; i < count; i++) {
-					String key = keys.get(i).stringValue();
-					map.put(key, values.get(i).stringValue());
+					int kNl = joinedKeys.indexOf('\n', kPos);
+					String key = kNl < 0 ? joinedKeys.substring(kPos, kLen) : joinedKeys.substring(kPos, kNl);
+					kPos = kNl < 0 ? kLen : kNl + 1;
+					int vNl = joinedVals.indexOf('\n', vPos);
+					String val = vNl < 0 ? joinedVals.substring(vPos, vLen) : joinedVals.substring(vPos, vNl);
+					vPos = vNl < 0 ? vLen : vNl + 1;
+					map.put(key, val);
 					paths[i + 1] = "assets/" + key;
 				}
 				assetPaths = paths;
 			} else {
+				map = new HashMap<>(4);
 				// Keep sounds.json indexed even if sounds_index.json is missing so subtitles still resolve.
 				assetPaths = new String[] { MANIFEST };
 			}
@@ -115,6 +124,7 @@ public final class WebAudio {
 
 	@JSBody(params = {}, script =
 		"if (globalThis.__minecraftEmbeddedWorker) { return false; }"
+		+ "if (globalThis.__minecraftHasSounds === false) { return false; }"
 		+ "var t = globalThis.__minecraftSoundsIndexText;"
 		+ "if (typeof t === 'string') { return t.length > 2; }"
 		+ "var f = globalThis.__minecraftFiles;"
@@ -277,10 +287,13 @@ public final class WebAudio {
 
 	private interface SoundIndexJs extends JSObject {
 		@JSProperty
-		JSArrayReader<JSString> getPaths();
+		int getCount();
 
 		@JSProperty
-		JSArrayReader<JSString> getHashes();
+		String getJoinedPaths();
+
+		@JSProperty
+		String getJoinedHashes();
 	}
 
 	@JSFunctor
@@ -302,7 +315,7 @@ public final class WebAudio {
 		+ "var k = Object.keys(o); k.sort();"
 		+ "var h = new Array(k.length);"
 		+ "for (var i = 0; i < k.length; i++) { h[i] = o[k[i]]; }"
-		+ "return { paths: k, hashes: h };")
+		+ "return { count: k.length, joinedPaths: k.join('\\n'), joinedHashes: h.join('\\n') };")
 	private static native SoundIndexJs parseIndex(String text);
 
 	@JSBody(params = {}, script = "return typeof AudioContext !== 'undefined';")

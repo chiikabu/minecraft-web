@@ -589,30 +589,110 @@ BOOT = r""""use strict";
 		} catch (e) {}
 	}
 
-	function predecodePanorama(indexText, assetsBin) {
-		if (typeof createImageBitmap !== "function" || !indexText || !assetsBin || !assetsBin.byteLength) { return; }
-		if (/[?&]nopanoramabitmap(?:[=&]|$)/.test(location.search)) { return; }
-		var suffixOrder = [1, 3, 5, 4, 0, 2];
-		var prefix = "assets/minecraft/textures/gui/title/background/panorama_";
-		var idxObj = typeof indexText === "string" ? JSON.parse(indexText) : indexText;
-		if (!idxObj || typeof idxObj !== "object") { return; }
-		var spans = {};
-		var wanted = {};
-		var remaining = 6;
-		for (var wi = 0; wi < 6; wi++) { wanted[prefix + suffixOrder[wi] + ".png"] = true; }
-		var keys = Object.keys(idxObj);
+	var PANO_PREFIX = "assets/minecraft/textures/gui/title/background/panorama_";
+	var WGSL_MANIFEST_KEY = "assets/minecraft/shaders/wgsl/manifest.json";
+	function buildParsedAssetsIndex(indexVal) {
+		var obj = typeof indexVal === "string" ? JSON.parse(indexVal) : indexVal;
+		if (!obj || typeof obj !== "object") { return null; }
+		var keys = Object.keys(obj);
+		var n = keys.length;
+		var offs = new Int32Array(n);
+		var lens = new Int32Array(n);
+		var sorted = true;
 		var cur = 0;
-		for (var ki = 0; ki < keys.length && remaining > 0; ki++) {
-			var k = keys[ki], e = idxObj[k], o0, l0;
+		var serverTotal = 0;
+		var structBytes = 0;
+		var clientTotal = 0;
+		var hasWgsl = false;
+		var panoSpans = {};
+		var panoCount = 0;
+		for (var i = 0; i < n; i++) {
+			var k = keys[i];
+			if (i > 0 && keys[i - 1] > k) { sorted = false; }
+			var e = obj[k], o0, l0;
 			if (Array.isArray(e)) { o0 = e[0] | 0; l0 = e[1] | 0; }
 			else { o0 = cur; l0 = e | 0; cur += l0; }
-			if (wanted[k]) { spans[k] = [o0, l0]; remaining--; }
+			offs[i] = o0;
+			lens[i] = l0;
+			if (k.indexOf("assets/minecraft/") !== 0) {
+				serverTotal += l0;
+				if (k.indexOf("data/minecraft/structure/") === 0) { structBytes += l0; }
+				else { clientTotal += l0; }
+			} else {
+				clientTotal += l0;
+				if (k.indexOf("assets/minecraft/lang/") === 0) { serverTotal += l0; }
+				else if (k === WGSL_MANIFEST_KEY) { hasWgsl = true; }
+				else if (panoCount < 6 && k.length === PANO_PREFIX.length + 5 && k.indexOf(PANO_PREFIX) === 0 && k.indexOf(".png", PANO_PREFIX.length + 1) === PANO_PREFIX.length + 1) {
+					var ch = k.charCodeAt(PANO_PREFIX.length);
+					if (ch >= 48 && ch <= 53 && !panoSpans[k]) {
+						panoSpans[k] = [o0, l0];
+						panoCount++;
+					}
+				}
+			}
 		}
-		if (remaining > 0) { return; }
+		var sortedKeys = keys, sortedOffs = offs, sortedLens = lens;
+		if (!sorted) {
+			var ord = new Array(n);
+			for (var j = 0; j < n; j++) { ord[j] = j; }
+			ord.sort(function (a, b) { return keys[a] < keys[b] ? -1 : (keys[a] > keys[b] ? 1 : 0); });
+			sortedKeys = new Array(n);
+			sortedOffs = new Int32Array(n);
+			sortedLens = new Int32Array(n);
+			for (var m = 0; m < n; m++) {
+				var p = ord[m];
+				sortedKeys[m] = keys[p];
+				sortedOffs[m] = offs[p];
+				sortedLens[m] = lens[p];
+			}
+		}
+		return {
+			obj: obj,
+			keys: keys,
+			offs: offs,
+			lens: lens,
+			sortedOffs: sortedOffs,
+			sortedLens: sortedLens,
+			joinedPaths: sortedKeys.join("\n"),
+			hasWgsl: hasWgsl,
+			panoramaSpans: panoSpans,
+			panoramaCount: panoCount,
+			structBytes: structBytes,
+			clientTotal: clientTotal,
+			serverTotal: serverTotal
+		};
+	}
+
+	function predecodePanorama(indexInput, assetsBin) {
+		if (typeof createImageBitmap !== "function" || !indexInput || !assetsBin || !assetsBin.byteLength) { return; }
+		if (/[?&]nopanoramabitmap(?:[=&]|$)/.test(location.search)) { return; }
+		var suffixOrder = [1, 3, 5, 4, 0, 2];
+		var spans;
+		if (typeof indexInput === "object" && indexInput.panoramaSpans) {
+			if (indexInput.panoramaCount < 6) { return; }
+			spans = indexInput.panoramaSpans;
+		} else {
+			var idxObj = typeof indexInput === "string" ? JSON.parse(indexInput) : indexInput;
+			if (!idxObj || typeof idxObj !== "object") { return; }
+			spans = {};
+			var wanted = {};
+			var remaining = 6;
+			for (var wi = 0; wi < 6; wi++) { wanted[PANO_PREFIX + suffixOrder[wi] + ".png"] = true; }
+			var keys = Object.keys(idxObj);
+			var cur = 0;
+			for (var ki = 0; ki < keys.length && remaining > 0; ki++) {
+				var k = keys[ki], e = idxObj[k], o0, l0;
+				if (Array.isArray(e)) { o0 = e[0] | 0; l0 = e[1] | 0; }
+				else { o0 = cur; l0 = e | 0; cur += l0; }
+				if (wanted[k]) { spans[k] = [o0, l0]; remaining--; }
+			}
+			if (remaining > 0) { return; }
+		}
 		var promises = new Array(6);
 		var opts = { imageOrientation: "flipY", premultiplyAlpha: "none", colorSpaceConversion: "none" };
 		for (var i = 0; i < 6; i++) {
-			var sp = spans[prefix + suffixOrder[i] + ".png"];
+			var sp = spans[PANO_PREFIX + suffixOrder[i] + ".png"];
+			if (!sp) { return; }
 			var off = sp[0], len = sp[1];
 			if (!(off >= 0 && len > 0 && off + len <= assetsBin.byteLength)) { return; }
 			var slice = assetsBin.subarray(off, off + len);
@@ -946,6 +1026,9 @@ BOOT = r""""use strict";
 			var wasm = null;
 			var rest = null;
 			var compilePromise = null;
+			var earlyParsedIndex = null;
+			var earlyPanoramaStarted = false;
+			var pendingOfflineCacheWrite = null;
 
 			if (wasmEl && restEl) {
 				var cacheKey = getCacheKey();
@@ -1015,8 +1098,19 @@ BOOT = r""""use strict";
 							wasm = data;
 							compilePromise = WebAssembly.compile(wasm, { builtins: ["js-string"] });
 							stage("Compiling", 35);
-						} else if (kind === "rest" && offlineCache && rawRestBytes) {
-							rawRestToCache = rawRestBytes;
+						} else if (kind === "rest") {
+							if (offlineCache && rawRestBytes) {
+								rawRestToCache = rawRestBytes;
+							}
+							if (data && data.index && data.assets) {
+								try {
+									earlyParsedIndex = buildParsedAssetsIndex(td.decode(data.index));
+									if (earlyParsedIndex) {
+										predecodePanorama(earlyParsedIndex, data.assets);
+										earlyPanoramaStarted = true;
+									}
+								} catch (e) {}
+							}
 						}
 					});
 					loaderB64 = null;
@@ -1028,29 +1122,16 @@ BOOT = r""""use strict";
 					if (!compilePromise) {
 						compilePromise = WebAssembly.compile(wasm, { builtins: ["js-string"] });
 					}
-					if (offlineCache) {
-						var wasmToCache = wasm;
-						var restToCache = rawRestToCache;
-						rawRestToCache = null;
-						Promise.resolve().then(function () {
-							if (!wasmToCache) { return; }
-							var wRef = wasmToCache; wasmToCache = null;
-							return Promise.resolve(offlineCache.put(wasmKey, wRef)).then(function () {
-								if (window.__minecraftAddCacheHint) { window.__minecraftAddCacheHint(offlineCache, wasmKey); }
-							});
-						}).catch(function () {}).then(function () {
-							if (!restToCache) { return; }
-							var rRef = restToCache; restToCache = null;
-							return Promise.resolve(offlineCache.put(restKey, rRef)).then(function () {
-								if (window.__minecraftAddCacheHint) { window.__minecraftAddCacheHint(offlineCache, restKey); }
-								if (window.__minecraftPruneStore) {
-									return window.__minecraftPruneStore(offlineCache, [wasmKey, restKey]);
-								}
-							});
-						}).catch(function () {});
-					} else {
-						rawRestToCache = null;
+					if (offlineCache && (wasm || rawRestToCache)) {
+						pendingOfflineCacheWrite = {
+							cache: offlineCache,
+							wasmKey: wasmKey,
+							restKey: restKey,
+							wasm: wasm,
+							rest: rawRestToCache
+						};
 					}
+					rawRestToCache = null;
 				}
 			} else {
 				var xzEl = document.getElementById("p-xz");
@@ -1123,28 +1204,54 @@ BOOT = r""""use strict";
 					return Promise.resolve(false);
 				}
 			};
-			if (rest.js_wgsl && rest.js_wgsl.length && window.__minecraftEarlyWebGpuWanted) {
-				(0, eval)(td.decode(rest.js_wgsl));
+			var packedWgslJs = null, packedWgslWasm = null;
+			if (window.__minecraftEarlyWebGpuWanted) {
+				if (shaderPackSelected()) {
+					if (rest.wgsl_wasm && rest.wgsl_wasm.length) { window.__minecraftWgslTranslatorBytes = rest.wgsl_wasm.slice(); }
+					if (rest.js_wgsl && rest.js_wgsl.length) { (0, eval)(td.decode(rest.js_wgsl)); }
+				} else {
+					packedWgslJs = (rest.js_wgsl && rest.js_wgsl.length) ? rest.js_wgsl.slice() : null;
+					packedWgslWasm = (rest.wgsl_wasm && rest.wgsl_wasm.length) ? rest.wgsl_wasm.slice() : null;
+				}
 			}
-			if (rest.wgsl_wasm && rest.wgsl_wasm.length && window.__minecraftEarlyWebGpuWanted) {
-				window.__minecraftWgslTranslatorBytes = rest.wgsl_wasm.slice();
-			}
+			window.__minecraftEnsureWgsl = function () {
+				if (window.__mcwgsl) { return Promise.resolve(true); }
+				try {
+					if (packedWgslWasm) { window.__minecraftWgslTranslatorBytes = packedWgslWasm; packedWgslWasm = null; }
+					if (packedWgslJs) { (0, eval)(td.decode(packedWgslJs)); packedWgslJs = null; }
+					return Promise.resolve(!!window.__mcwgsl);
+				} catch (err) {
+					console.error("[26.3-offline] lazy WGSL compiler eval failed", err);
+					return Promise.resolve(false);
+				}
+			};
 
 			var meta = JSON.parse(td.decode(rest.meta));
 			window.__minecraftFiles = meta.files || {};
-			window.__minecraftAssetsIndex = td.decode(rest.index);
+			window.__minecraftHasSounds = !!(meta.files && meta.files["sounds_index.json"] && meta.files["sounds_index.json"].length > 2);
+			var parsedIndex = earlyParsedIndex;
+			earlyParsedIndex = null;
+			if (!parsedIndex) {
+				try { parsedIndex = buildParsedAssetsIndex(td.decode(rest.index)); } catch (e) { parsedIndex = null; }
+			}
+			window.__minecraftAssetsIndex = parsedIndex ? parsedIndex.obj : td.decode(rest.index);
+			window.__minecraftParsedAssetsIndex = parsedIndex;
 			// Only slice assets.bin if non-asset slack in the backing buffer exceeds 16 MiB
 			// (avoids a 50-65 MB peak RAM spike and memcpy on default 2-stream offline boots).
 			var assets = (rest.assets.buffer.byteLength - rest.assets.byteLength > 16 * 1024 * 1024)
 				? rest.assets.slice() : rest.assets;
-			predecodePanorama(window.__minecraftAssetsIndex, assets);
+			if (!earlyPanoramaStarted) {
+				predecodePanorama(parsedIndex || window.__minecraftAssetsIndex, assets);
+			}
 			var objects = rest.objects.slice();
 			var shaderPacks = rest.shaderpacks ? rest.shaderpacks.slice() : null;
 			var shaderWarm = rest.shader_warm ? rest.shader_warm.slice() : null;
 			var ogvpWasm = rest.ogvp_wasm ? rest.ogvp_wasm.slice() : null;
 			var ogvpMeta = rest.ogvp_meta ? rest.ogvp_meta.slice() : null;
 			rest = null;
-			var hasWgsl = window.__minecraftAssetsIndex.indexOf("assets/minecraft/shaders/wgsl/manifest.json") >= 0;
+			var hasWgsl = parsedIndex
+				? parsedIndex.hasWgsl
+				: (typeof window.__minecraftAssetsIndex === "string" && window.__minecraftAssetsIndex.indexOf(WGSL_MANIFEST_KEY) >= 0);
 			if (!hasWgsl) {
 				if (window.__minecraftWebGpuDevice) {
 					try { window.__minecraftWebGpuDevice.destroy(); } catch (e) {}
@@ -1218,7 +1325,7 @@ BOOT = r""""use strict";
 			simdSrc = "";
 			runtime = "";
 			if (/[?&]splitwasm(?:[=&]|$)/.test(location.search || "")) {
-				window.__minecraftWorkerServerWasm = wasm;
+				window.__minecraftWorkerServerWasm = pendingOfflineCacheWrite ? wasm.slice() : wasm;
 			}
 			wasm = null;
 			window.__minecraftServerModuleUrl = "embedded:";
@@ -1239,6 +1346,53 @@ BOOT = r""""use strict";
 			fitCanvas();
 			shell.engineStarting();
 			teavm.exports.main([]);
+			var offlineTitleNotified = false;
+			function notifyOfflineTitle() {
+				if (offlineTitleNotified) { return; }
+				offlineTitleNotified = true;
+				if (typeof window.__minecraftNotifyWorkerTitle === "function") {
+					window.__minecraftNotifyWorkerTitle();
+				}
+			}
+			var offlineCacheFlushed = false;
+			function flushOfflineCache() {
+				if (offlineCacheFlushed) { return; }
+				offlineCacheFlushed = true;
+				notifyOfflineTitle();
+				var job = pendingOfflineCacheWrite;
+				pendingOfflineCacheWrite = null;
+				if (!job || !job.cache) { return; }
+				var cStore = job.cache, wKey = job.wasmKey, rKey = job.restKey;
+				var wRef = job.wasm, rRef = job.rest;
+				job.wasm = null; job.rest = null;
+				Promise.resolve().then(function () {
+					if (!wRef) { return; }
+					var buf = wRef; wRef = null;
+					return Promise.resolve(cStore.put(wKey, buf)).then(function () {
+						if (window.__minecraftAddCacheHint) { window.__minecraftAddCacheHint(cStore, wKey); }
+					});
+				}).catch(function () {}).then(function () {
+					if (!rRef) { return; }
+					var buf = rRef; rRef = null;
+					return Promise.resolve(cStore.put(rKey, buf)).then(function () {
+						if (window.__minecraftAddCacheHint) { window.__minecraftAddCacheHint(cStore, rKey); }
+						if (window.__minecraftPruneStore) {
+							return window.__minecraftPruneStore(cStore, [wKey, rKey]);
+						}
+					});
+				}).catch(function () {});
+			}
+			if (shell && typeof shell.on === "function") {
+				shell.on("title", function () {
+					notifyOfflineTitle();
+					setTimeout(flushOfflineCache, 250);
+				});
+				shell.on("reloaded", function () {
+					notifyOfflineTitle();
+					setTimeout(flushOfflineCache, 500);
+				});
+			}
+			setTimeout(flushOfflineCache, 15000);
 			if (ensureOgvp) {
 				var ogvpScheduled = false;
 				var scheduleOgvp = function () {

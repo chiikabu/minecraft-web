@@ -734,6 +734,7 @@ def build(args, out, work):
         shard_meta = {
             "v": 1,
             "hasWgsl": bool(wgsl_count),
+            "hasSounds": bool(sounds),
             "objectsEmpty": not bool(packed),
             "bakedSha256": sha256(baked),
             "indexSha256": sha256(index_json),

@@ -402,6 +402,7 @@ public final class WebWorkerServer extends MinecraftServer {
 
 	public static void stop() {
 		openGeneration++;
+		awaitingOpenStructures = false;
 		PendingOpen pending = pendingOpen;
 		pendingOpen = null;
 		if (pending != null) {
@@ -620,6 +621,28 @@ public final class WebWorkerServer extends MinecraftServer {
 		}
 	}
 
+	private static boolean awaitingOpenStructures;
+
+	private static void handleOpenSpec(final WebLifecycleMsg.OpenSpec spec) {
+		try {
+			PendingOpen prepared = prepareOpen(spec);
+			boolean earlyGen = WebWorkerTransport.queryInt("earlygen", 1) != 0;
+			if (earlyGen) {
+				if (WebGenLane.preSpawn()) {
+					pendingOpen = prepared;
+					yieldOnce(COMPLETE_PENDING_OPEN);
+					return;
+				}
+				completeOpen(prepared, true);
+			} else {
+				completeOpen(prepared, false);
+			}
+		} catch (Throwable e) {
+			org.slf4j.LoggerFactory.getLogger("26.3-server").error("world open failed", e);
+			reply(WebLifecycleMsg.encodeFatal(String.valueOf(e)));
+		}
+	}
+
 	public static void serve(final byte[] message) {
 		switch (WebLifecycleMsg.opOf(message)) {
 			case WebLifecycleMsg.OPEN: {
@@ -628,23 +651,20 @@ public final class WebWorkerServer extends MinecraftServer {
 					reply(WebLifecycleMsg.encodeFatal("malformed world open request"));
 					return;
 				}
-				try {
-					PendingOpen prepared = prepareOpen(spec);
-					boolean earlyGen = WebWorkerTransport.queryInt("earlygen", 1) != 0;
-					if (earlyGen) {
-						if (WebGenLane.preSpawn()) {
-							pendingOpen = prepared;
-							yieldOnce(COMPLETE_PENDING_OPEN);
+				if (WebPackResources.structuresPending()) {
+					final int gen = openGeneration;
+					awaitingOpenStructures = true;
+					WebPackResources.awaitStructures(() -> {
+						awaitingOpenStructures = false;
+						if (gen != openGeneration) {
 							return;
 						}
-						completeOpen(prepared, true);
-					} else {
-						completeOpen(prepared, false);
-					}
-				} catch (Throwable e) {
-					org.slf4j.LoggerFactory.getLogger("26.3-server").error("world open failed", e);
-					reply(WebLifecycleMsg.encodeFatal(String.valueOf(e)));
+						handleOpenSpec(spec);
+						WebServerMain.wake();
+					});
+					return;
 				}
+				handleOpenSpec(spec);
 				break;
 			}
 			case WebLifecycleMsg.STOP:
@@ -952,13 +972,58 @@ public final class WebWorkerServer extends MinecraftServer {
 		}
 	}
 
-	static void startPrewarm() {
-		if (current != null || prewarm != null) {
+	private static boolean prewarmAwaitingStructures;
+
+	private static final YieldCallback FALLBACK_PREWARM = () -> {
+		clearFallbackPrewarmTimer();
+		startPrewarm();
+		WebServerMain.wake();
+	};
+
+	@org.teavm.jso.JSBody(params = {"cb", "ms"}, script =
+		"if (self.__minecraftPrewarmTimer) { self.clearTimeout(self.__minecraftPrewarmTimer); }"
+		+ "self.__minecraftPrewarmTimer = self.setTimeout(function() { self.__minecraftPrewarmTimer = 0; cb(); }, ms | 0);")
+	private static native void setFallbackPrewarmTimer(YieldCallback cb, int ms);
+
+	@org.teavm.jso.JSBody(script =
+		"if (self.__minecraftPrewarmTimer) { self.clearTimeout(self.__minecraftPrewarmTimer); self.__minecraftPrewarmTimer = 0; }")
+	private static native void clearFallbackPrewarmTimer();
+
+	static void scheduleFallbackPrewarm(final int delayMs) {
+		if (current != null || pendingOpen != null || awaitingOpenStructures || prewarm != null) {
 			return;
 		}
 		if (WebWorkerTransport.queryInt("prewarm", 1) == 0) {
 			return;
 		}
+		setFallbackPrewarmTimer(FALLBACK_PREWARM, delayMs);
+	}
+
+	static void onClientTitle() {
+		clearFallbackPrewarmTimer();
+		startPrewarm();
+		WebServerMain.wake();
+	}
+
+	static void startPrewarm() {
+		if (current != null || pendingOpen != null || awaitingOpenStructures || prewarm != null) {
+			return;
+		}
+		if (WebWorkerTransport.queryInt("prewarm", 1) == 0) {
+			return;
+		}
+		if (WebPackResources.structuresPending()) {
+			if (!prewarmAwaitingStructures) {
+				prewarmAwaitingStructures = true;
+				WebPackResources.awaitStructures(() -> {
+					prewarmAwaitingStructures = false;
+					startPrewarm();
+					WebServerMain.wake();
+				});
+			}
+			return;
+		}
+		clearFallbackPrewarmTimer();
 		PrewarmState p = new PrewarmState();
 		p.startMillis = System.currentTimeMillis();
 		prewarm = p;

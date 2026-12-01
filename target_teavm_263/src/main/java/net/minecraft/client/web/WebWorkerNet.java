@@ -163,11 +163,38 @@ public final class WebWorkerNet {
 		return pageReady;
 	}
 
+	private static boolean clientTitleNotified;
+	private static boolean clientTitleSent;
+
+	public static void notifyClientTitle() {
+		clientTitleNotified = true;
+		sendClientTitleIfReady();
+	}
+
+	private static void sendClientTitleIfReady() {
+		if (!clientTitleNotified || clientTitleSent || !pageReady || worker == null) {
+			return;
+		}
+		clientTitleSent = true;
+		try {
+			WebWorkerTransport.send(worker, WebWorkerBoot.CHANNEL, WebWorkerBoot.clientTitle());
+		} catch (Throwable ignored) {
+		}
+	}
+
+	@JSBody(params = {"cb"}, script =
+		"if (typeof window === 'undefined') { return; }"
+		+ "window.__minecraftNotifyWorkerTitle = cb;"
+		+ "if (window.MinecraftWeb && window.MinecraftWeb.titleSeen) { cb(); }")
+	private static native void installTitleBridge(TimeoutCallback cb);
+
 	private static void onPageBoot(final byte[] message) {
 		int result = BOOT.receive(message);
 		if (result == WebWorkerBoot.ACCEPT_READY) {
 			try {
 				exposePageTransport();
+				installTitleBridge(WebWorkerNet::notifyClientTitle);
+				sendClientTitleIfReady();
 			} catch (Throwable e) {
 				System.out.println("[26.3-web] worker READY activation failed: " + e);
 				disableWorker();
@@ -198,6 +225,7 @@ public final class WebWorkerNet {
 		INBOUND.clear();
 		BOOT.reset();
 		pageReady = false;
+		clientTitleSent = false;
 		bootInbound = null;
 		savesInbound = null;
 		lifecycleInbound = null;
@@ -243,6 +271,11 @@ public final class WebWorkerNet {
 		WebWorkerServer.attach(message -> WebWorkerTransport.selfSend(WebLifecycleMsg.CHANNEL, message));
 		savesInbound = WebSavesIpc::respond;
 		lifecycleInbound = WebWorkerServer::serve;
+		bootInbound = message -> {
+			if (WebWorkerBoot.isClientTitle(message)) {
+				WebWorkerServer.onClientTitle();
+			}
+		};
 		WebWorkerTransport.selfReceive(INBOUND);
 	}
 

@@ -333,3 +333,4 @@ relays.local.txt
 /port263/java/net/minecraft/world/level/levelgen/densityfunction/op/UnaryFunction.java
 /port263/java/com/mojang/renderpearl/backend/opengl/FrameBufferCache.java
 /port263/java/net/minecraft/client/renderer/CloudRenderer.java
+/target_teavm_263/src/main/java/net/minecraft/client/particle/ParticleResources.java
