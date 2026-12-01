@@ -516,6 +516,9 @@ final class WebGpuDevice implements GpuDeviceBackend {
 		}
 		int frame = enc.frameIndex;
 		if (buf.stagedFrame == frame) {
+			if (buf.isDirty()) {
+				buf.flushDirtyNow();
+			}
 			return true;
 		}
 		boolean alreadyReadThisFrame = buf.lastReadFrame == frame;

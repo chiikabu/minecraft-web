@@ -331,3 +331,5 @@ relays.local.txt
 /port263/java/net/minecraft/world/level/levelgen/densityfunction/op/ClampFunction.java
 /port263/java/net/minecraft/world/level/levelgen/densityfunction/op/InterpolatedFunction.java
 /port263/java/net/minecraft/world/level/levelgen/densityfunction/op/UnaryFunction.java
+/port263/java/com/mojang/renderpearl/backend/opengl/FrameBufferCache.java
+/port263/java/net/minecraft/client/renderer/CloudRenderer.java

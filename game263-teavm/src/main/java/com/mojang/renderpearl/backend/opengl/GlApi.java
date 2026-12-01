@@ -510,6 +510,9 @@ public final class GlApi {
 		java.util.Arrays.fill(bufferSizes, 0);
 		java.util.Arrays.fill(shadowValidEnd, 0);
 		java.util.Arrays.fill(bufferWriteGen, 0);
+		java.util.Arrays.fill(bufferDirtyHi, 0);
+		java.util.Arrays.fill(utbOnlyBuffer, false);
+		java.util.Arrays.fill(nonUtbBuffer, false);
 		java.util.Arrays.fill(texBufSource, 0);
 		java.util.Arrays.fill(texBufGen, 0);
 		java.util.Arrays.fill(texBufFmt, 0);
@@ -992,6 +995,15 @@ public final class GlApi {
 			if (buffer < bufferSizes.length) {
 				bufferSizes[buffer] = 0;
 			}
+			if (buffer < bufferDirtyHi.length) {
+				bufferDirtyHi[buffer] = 0;
+			}
+			if (buffer < utbOnlyBuffer.length) {
+				utbOnlyBuffer[buffer] = false;
+			}
+			if (buffer < nonUtbBuffer.length) {
+				nonUtbBuffer[buffer] = false;
+			}
 			for (int i = 0; i < targetCount; i++) {
 				if (targetBoundBuffer[i] == buffer) {
 					targetBoundBuffer[i] = 0;
@@ -1022,6 +1034,9 @@ public final class GlApi {
 		}
 	}
 	public static void glBindBuffer(int target, int buffer) {
+		if (buffer > 0 && target != 36662 && target != 36663) {
+			markNonUtb(buffer);
+		}
 		int slot = targetSlot(target);
 		if (target == 34963) {
 			if (bindFilter && elementBufferOf(currentVertexArray) == buffer) {
@@ -1056,6 +1071,9 @@ public final class GlApi {
 		}
 	}
 	public static void glBindBufferRange(int target, int index, int buffer, long offset, long size) {
+		if (buffer > 0) {
+			markNonUtb(buffer);
+		}
 		int bindOffset = (int)offset;
 		int bindSize = (int)size;
 		if (target == 35345 && buffer != 0 && bindSize > 0 && (bindSize & 15) != 0) {
@@ -1083,6 +1101,9 @@ public final class GlApi {
 	}
 	public static void glBindBufferBase(int target, int index, int buffer) {
 		if (target != 35345) throw unsupported("glBindBufferBase target 0x" + Integer.toHexString(target));
+		if (buffer > 0) {
+			markNonUtb(buffer);
+		}
 		if (index >= 0 && index < UBO_SLOTS) {
 			uboBuf[index] = -1;
 		}
@@ -1148,7 +1169,72 @@ public final class GlApi {
 	private static int[] shadowValidEnd = new int[64];
 	private static int[] bufferSizes = new int[64];
 	private static int[] bufferWriteGen = new int[64];
+	private static int[] bufferDirtyHi = new int[64];
+	private static boolean[] utbOnlyBuffer = new boolean[64];
+	private static boolean[] nonUtbBuffer = new boolean[64];
 	private static int nextBufferWriteGen = 1;
+
+	private static void setBufferDirtyHi(final int buffer, final int end) {
+		if (buffer <= 0) {
+			return;
+		}
+		if (buffer >= bufferDirtyHi.length) {
+			bufferDirtyHi = java.util.Arrays.copyOf(bufferDirtyHi, Math.max(buffer + 1, bufferDirtyHi.length * 2));
+		}
+		bufferDirtyHi[buffer] = end;
+	}
+
+	private static boolean isUtbOnly(final int buffer) {
+		return buffer > 0 && buffer < utbOnlyBuffer.length && utbOnlyBuffer[buffer];
+	}
+
+	private static boolean isNonUtb(final int buffer) {
+		return buffer > 0 && buffer < nonUtbBuffer.length && nonUtbBuffer[buffer];
+	}
+
+	private static void markUtbOnly(final int buffer) {
+		if (buffer <= 0 || isNonUtb(buffer)) {
+			return;
+		}
+		if (buffer >= utbOnlyBuffer.length) {
+			utbOnlyBuffer = java.util.Arrays.copyOf(utbOnlyBuffer, Math.max(buffer + 1, utbOnlyBuffer.length * 2));
+		}
+		utbOnlyBuffer[buffer] = true;
+	}
+
+	private static void flushUtbShadowToGl(final int buffer) {
+		if (!isUtbOnly(buffer)) {
+			return;
+		}
+		utbOnlyBuffer[buffer] = false;
+		ByteBuffer shadow = buffer < bufferShadows.length ? bufferShadows[buffer] : null;
+		int valid = buffer < shadowValidEnd.length ? shadowValidEnd[buffer] : 0;
+		if (shadow != null && valid > 0 && buffer < buffers.size() && buffers.get(buffer) != null) {
+			int restore = boundBuffer(36663);
+			if (restore != buffer) {
+				gl.bindBuffer(36663, buffers.get(buffer));
+			}
+			ByteBuffer slice = shadow.duplicate();
+			slice.position(0).limit(valid);
+			bufferSubData(36663, 0, slice);
+			if (restore != buffer) {
+				gl.bindBuffer(36663, restore == 0 ? null : buffers.get(restore));
+			}
+		}
+	}
+
+	private static void markNonUtb(final int buffer) {
+		if (buffer <= 0) {
+			return;
+		}
+		if (isUtbOnly(buffer)) {
+			flushUtbShadowToGl(buffer);
+		}
+		if (buffer >= nonUtbBuffer.length) {
+			nonUtbBuffer = java.util.Arrays.copyOf(nonUtbBuffer, Math.max(buffer + 1, nonUtbBuffer.length * 2));
+		}
+		nonUtbBuffer[buffer] = true;
+	}
 
 	private static void bumpBufferWriteGen(final int buffer) {
 		if (buffer <= 0) {
@@ -1172,6 +1258,12 @@ public final class GlApi {
 		if (buffer >= 0 && buffer < shadowValidEnd.length) {
 			shadowValidEnd[buffer] = 0;
 		}
+		if (buffer >= 0 && buffer < bufferDirtyHi.length) {
+			bufferDirtyHi[buffer] = 0;
+		}
+		if (buffer >= 0 && buffer < utbOnlyBuffer.length) {
+			utbOnlyBuffer[buffer] = false;
+		}
 		bumpBufferWriteGen(buffer);
 	}
 
@@ -1182,6 +1274,8 @@ public final class GlApi {
 		shadowValidEnd[buffer] = (int)end;
 	}
 	public static void glCopyBufferSubData(int readTarget, int writeTarget, long readOffset, long writeOffset, long size) {
+		markNonUtb(boundBuffer(readTarget));
+		markNonUtb(boundBuffer(writeTarget));
 		invalidateShadow(boundBuffer(writeTarget));
 		if (isElementBuffer(boundBuffer(readTarget)) != isElementBuffer(boundBuffer(writeTarget))) {
 			int source = boundBuffer(readTarget);
@@ -1261,8 +1355,12 @@ public final class GlApi {
 
 	public static ByteBuffer glMapBufferRange(int target, long offset, long length, int access) {
 		MappedRange m = rangeFor(target);
-		ByteBuffer shadow = shadowFor(boundBuffer(target), (int)offset, (int)length);
+		int buffer = boundBuffer(target);
+		ByteBuffer shadow = shadowFor(buffer, (int)offset, (int)length);
 		if ((access & 0x1) != 0) {
+			if (isUtbOnly(buffer)) {
+				flushUtbShadowToGl(buffer);
+			}
 			Int8Array tmp = Int8Array.create((int)length);
 			gl.getBufferSubData(target, (int)offset, tmp);
 			copyFromJs(tmp, shadow.duplicate());
@@ -1298,12 +1396,24 @@ public final class GlApi {
 				}
 			}
 			int lo = flush.position(), hi = flush.limit();
-			bufferSubData(target, (int)m.offset + lo, flush);
 			int buffer = boundBuffer(target);
-			bumpBufferWriteGen(buffer);
-			if (m.fakeAddr == 0L) {
-				int valid = buffer < shadowValidEnd.length ? shadowValidEnd[buffer] : 0;
-				markShadowValid(buffer, m.offset != 0L ? 0L : lo <= valid ? Math.max(valid, hi) : valid);
+			int valid = buffer > 0 && buffer < shadowValidEnd.length ? shadowValidEnd[buffer] : 0;
+			boolean contiguousFromZero = m.fakeAddr == 0L && m.offset == 0L && lo <= valid;
+			if (contiguousFromZero && isUtbOnly(buffer)) {
+				// WebGL2 emulates UTB via 2D R8I texture straight from bufferShadows[buffer].
+				setBufferDirtyHi(buffer, hi);
+				bumpBufferWriteGen(buffer);
+				markShadowValid(buffer, Math.max(valid, hi));
+			} else {
+				if (isUtbOnly(buffer)) {
+					flushUtbShadowToGl(buffer);
+				}
+				bufferSubData(target, (int)m.offset + lo, flush);
+				bumpBufferWriteGen(buffer);
+				if (m.fakeAddr == 0L) {
+					setBufferDirtyHi(buffer, m.offset == 0L ? hi : 0);
+					markShadowValid(buffer, m.offset != 0L ? 0L : lo <= valid ? Math.max(valid, hi) : valid);
+				}
 			}
 		}
 		if (m.fakeAddr != 0L) {
@@ -1677,23 +1787,28 @@ public final class GlApi {
 		}
 
 		boolean uploaded = false;
+		if (buffer > 0) {
+			markUtbOnly(buffer);
+		}
 		ByteBuffer shadow = buffer < bufferShadows.length ? bufferShadows[buffer] : null;
 		int validEnd = buffer < shadowValidEnd.length ? shadowValidEnd[buffer] : 0;
-		if (shadow != null && validEnd >= size) {
+		int dirtyHi = (buffer > 0 && buffer < bufferDirtyHi.length) ? bufferDirtyHi[buffer] : 0;
+		int uploadBytes = (dirtyHi > 0 && dirtyHi <= size) ? dirtyHi : size;
+		if (shadow != null && validEnd >= uploadBytes) {
 			long addr = org.lwjgl.system.MemoryUtil.memLinearAddress(shadow);
 			if (addr >= 0L) {
-				int fullRows = size / width;
-				int rem = size - fullRows * width;
-				if (rem == 0) {
+				int fullRows = uploadBytes / width;
+				int rem = uploadBytes - fullRows * width;
+				if (!sameDims && (uploadBytes < size || rem != 0)) {
+					gl.texImage2D(3553, 0, 33329, width, height, 0, 36244, 5120, (org.teavm.jso.typedarrays.ArrayBufferView) null);
+				}
+				if (uploadBytes == size && rem == 0) {
 					uploaded = sameDims
 						? jsTexSubImage2DLinear(gl, 3553, 0, 0, 0, width, height, 36244, 5120, (int) addr)
 						: jsTexImage2DLinear(gl, 3553, 0, 33329, width, height, 0, 36244, 5120, (int) addr);
 				} else {
-					if (!sameDims) {
-						gl.texImage2D(3553, 0, 33329, width, height, 0, 36244, 5120, (org.teavm.jso.typedarrays.ArrayBufferView) null);
-					}
 					boolean ok = fullRows == 0 || jsTexSubImage2DLinear(gl, 3553, 0, 0, 0, width, fullRows, 36244, 5120, (int) addr);
-					if (ok) {
+					if (ok && rem != 0) {
 						ok = jsTexSubImage2DLinear(gl, 3553, 0, 0, fullRows, rem, 1, 36244, 5120, (int) (addr + (long) fullRows * width));
 					}
 					uploaded = ok;

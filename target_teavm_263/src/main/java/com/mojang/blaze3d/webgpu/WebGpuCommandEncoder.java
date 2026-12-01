@@ -546,7 +546,10 @@ final class WebGpuCommandEncoder implements CommandEncoderBackend {
 			if (src.handle == null || passOpen || (so & 3) != 0 || (to & 3) != 0 || (len & 3) != 0) {
 				WebGpuDevice.uploadLinear(dst, to, src.cpu + so, len);
 			} else {
-				if (dst.coalesceWrites && dst.overlapsDirty(to, to + len) && frameHasGpuWork()) {
+				if (src.coalesceWrites && src.isDirty()) {
+					src.flushDirtyNow();
+				}
+				if (dst.coalesceWrites && dst.isDirty()) {
 					dst.flushDirtyNow();
 				}
 				if (dst.cpu != 0) {
@@ -570,6 +573,12 @@ final class WebGpuCommandEncoder implements CommandEncoderBackend {
 			WebGpuDevice.warnOnce("copyToBuffer from a buffer without a mirror leaves the destination mirror stale");
 		}
 		if (src.handle != null && dst.handle != null && (so & 3) == 0 && (to & 3) == 0 && (len & 3) == 0) {
+			if (src.coalesceWrites && src.isDirty()) {
+				src.flushDirtyNow();
+			}
+			if (dst.coalesceWrites && dst.isDirty()) {
+				dst.flushDirtyNow();
+			}
 			src.lastReadFrame = frameIndex;
 			dst.lastReadFrame = frameIndex;
 			dst.stagedFrame = frameIndex;

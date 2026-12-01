@@ -75,7 +75,7 @@
       "sha256": "2037be378980d3ba9333e97955f3b2cde392aa124d04ca73ce2eee6657199297"
     }
   ],
-  "jar_sources": 208,
+  "jar_sources": 210,
   "compiler": {
     "repository": "https://github.com/Eaglercraft-TeaVM-Fork/eagler-teavm.git",
     "commit": "c0bac887ae63dba929ca546f07394eca3bd09b80",
@@ -179,12 +179,12 @@
         {
           "path": "port263/java/com/mojang/blaze3d/vertex/BufferBuilder.java",
           "edits": "port263/com/mojang/blaze3d/vertex/BufferBuilder.json",
-          "sha256": "1e6a7b532daf935bb6fd7f72fdec0a4063550dd36cb38dcbea151822afabcfa1"
+          "sha256": "e08afc18e4ebe5bff3a32fae783ef3aab34c8fb224b5bf21881cd26fcf167291"
         },
         {
           "path": "target_teavm_263/src/main/java/com/mojang/blaze3d/vertex/BufferBuilder.java",
           "edits": "twins/com/mojang/blaze3d/vertex/BufferBuilder.json",
-          "sha256": "8e862e99cf147dfd81ff5e00459310186de6a46bea20f56df9eb11d0da669753"
+          "sha256": "5f79b9333820dd2afefcc3e9f39225a09fd7e5cb067bcad463c9336a89398689"
         }
       ]
     },
@@ -299,6 +299,17 @@
         }
       ]
     },
+    "com/mojang/renderpearl/backend/opengl/FrameBufferCache": {
+      "raw": "fcc95837f3dbc82ca0facc6cb0845c7f1ca09b7b3ebc9528ccc0c5e9147d42fa",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "port263/java/com/mojang/renderpearl/backend/opengl/FrameBufferCache.java",
+          "edits": "port263/com/mojang/renderpearl/backend/opengl/FrameBufferCache.json",
+          "sha256": "a95d4f18f90390049e059ebf0a4094d9574fe023e1ef7340b57daa2de9c2ab10"
+        }
+      ]
+    },
     "com/mojang/renderpearl/backend/opengl/GlBackend": {
       "raw": "b3e70be31dd7f732c814149372eeae58738fa1b913347298b0c4b71cb18b3fda",
       "outputs": [
@@ -330,12 +341,12 @@
         {
           "path": "port263/java/com/mojang/renderpearl/backend/opengl/GlCommandEncoder.java",
           "edits": "port263/com/mojang/renderpearl/backend/opengl/GlCommandEncoder.json",
-          "sha256": "48939b8111854337e5c0e7cbb33eec75b2577747067c335f90df0378befe2bfb"
+          "sha256": "0f56b3633d320d9457ec9adeb7c96193065d8081a19f3243968455e5b465feb3"
         },
         {
           "path": "target_teavm_263/src/main/java/com/mojang/renderpearl/backend/opengl/GlCommandEncoder.java",
           "edits": "twins/com/mojang/renderpearl/backend/opengl/GlCommandEncoder.json",
-          "sha256": "753a212df2e1fc2b0ca1a2e82494b4e05f290d189dc7bab60f277ea4584587c8"
+          "sha256": "58ac8cab9b87149bfc59426c53719fd906e2e93d28815eb87ce64d9139ef2e9a"
         }
       ]
     },
@@ -416,7 +427,7 @@
         {
           "path": "port263/java/com/mojang/renderpearl/backend/opengl/GlRenderPass.java",
           "edits": "port263/com/mojang/renderpearl/backend/opengl/GlRenderPass.json",
-          "sha256": "e8b999bb300e041430e892cf6985f0df9876138242ada917deba1072c3d1dfcb"
+          "sha256": "199a09ac0ae2ad52393dfec45404a04c319eb3db8b69961f8ebbbe427e63f1b9"
         }
       ]
     },
@@ -1030,7 +1041,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/model/geom/ModelPart.java",
           "edits": "twins/net/minecraft/client/model/geom/ModelPart.json",
-          "sha256": "ac0c9c05dc64b6a925ec80cb69b453de706d0af6da82b2782ade22248cd94412"
+          "sha256": "d78ccd11702c5d937d4573981aaf5643ac0c45a0e045fcd8fdbdd5986d9c5ef4"
         }
       ]
     },
@@ -1206,6 +1217,17 @@
         }
       ]
     },
+    "net/minecraft/client/renderer/CloudRenderer": {
+      "raw": "f9a9236ac78e4af3bdc88a68ef926686a18874c45943cf7385873ad3c1158358",
+      "isolated": true,
+      "outputs": [
+        {
+          "path": "port263/java/net/minecraft/client/renderer/CloudRenderer.java",
+          "edits": "port263/net/minecraft/client/renderer/CloudRenderer.json",
+          "sha256": "d5b84b11e446c5c5f3d5de216fe252b01d6f7ab4becbac02f96a47d829897088"
+        }
+      ]
+    },
     "net/minecraft/client/renderer/GameRenderer": {
       "raw": "01dcb5832b6cf525d6bf4e9e930c1996e9573ed87e4e1c4fcba277fae7b9e590",
       "outputs": [
@@ -1227,12 +1249,12 @@
         {
           "path": "port263/java/net/minecraft/client/renderer/LevelRenderer.java",
           "edits": "port263/net/minecraft/client/renderer/LevelRenderer.json",
-          "sha256": "c21fb437924b94fab1355215568acc405f0fbcdfc45a66a77e3f3084d1b6b62b"
+          "sha256": "6ba527502784ea862f73e304c4bc2738e09b32357ac2dcf606509d769800451c"
         },
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/renderer/LevelRenderer.java",
           "edits": "twins/net/minecraft/client/renderer/LevelRenderer.json",
-          "sha256": "4410de4ab3e829df7fbc93c5dd09b0309a4db90b82902ac85556efa89f119a2f"
+          "sha256": "2d892df4ea7a4bc199e373d9a0ab5aba138933e00fe3c5dfae0f967de3103db8"
         }
       ]
     },
@@ -1320,7 +1342,7 @@
         {
           "path": "port263/java/net/minecraft/client/renderer/WeatherEffectRenderer.java",
           "edits": "port263/net/minecraft/client/renderer/WeatherEffectRenderer.json",
-          "sha256": "4cc5957cf1b9c0b75fdaf3915d7f571dc019945a6fbb86be5c5c46cfe8b5fb99"
+          "sha256": "a236e589c809a221d51a1191b22a7fc7858839164ae37ef890c7a171f08c365b"
         }
       ]
     },
@@ -1590,7 +1612,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/renderer/state/level/QuadParticleRenderState.java",
           "edits": "twins/net/minecraft/client/renderer/state/level/QuadParticleRenderState.json",
-          "sha256": "b5fb3ffbc9c4ec5cef2a99f598d96f97375b9bfdac6860fe2b355d453b7d65ff"
+          "sha256": "89bb820080b925ca7c926331178568d825f882345f28b97863434ab0f6dbf74b"
         }
       ]
     },
