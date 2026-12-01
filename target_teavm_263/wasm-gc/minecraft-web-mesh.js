@@ -31,6 +31,7 @@
 	var cachedMem = null, cachedMemU8 = null, cachedMemI32 = null;
 	var kernelCaps = 0, kernelCapsHalo2 = 0, engineHalo = 20, ready = 0, dead = 0, kernelTags = false;
 	var lastTagBuf = null;
+	var wasmFallbackEpoch = 0;
 	var stats = {
 		submitted: 0, jobsPosted: 0, completed: 0, fallback: 0, stale: 0, declined: 0, errors: 0, parkedPeak: 0, resets: 0,
 		snapshotMicros: 0, publishMicros: 0, kernelMicros: 0, roundTripMs: 0, resultBytes: 0, jobBytes: 0, defBytes: 0,
@@ -147,6 +148,9 @@
 				slot.ready = true; ready++;
 				maybeRevokeWorkerUrl();
 				console.log("[minecraft-web] mesh worker " + index + " ready, caps 0x" + (kernelCaps >>> 0).toString(16) + (d.wasm ? " [wasm-simd]" : "") + (verify ? " (verify mode)" : ""));
+			} else if (d && d.wasmFallback) {
+				wasmFallbackEpoch++;
+				console.warn("[minecraft-web] mesh worker " + index + " switched from WASM to JS kernel; requesting def resync");
 			} else if (d && d.names) {
 				for (var i = 0; i < d.names.length; i++) { names.set(d.names[i][0], d.names[i]); }
 			} else if (d && d.declined) {
@@ -440,6 +444,7 @@
 				}
 			}
 		},
+		resyncEpoch: function () { return wasmFallbackEpoch; },
 		note: function (kind, a, b) {
 			if (kind === 1) { stats.submitted++; }
 			else if (kind === 2) {

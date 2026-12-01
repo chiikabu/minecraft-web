@@ -773,7 +773,10 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 	private int samplerShadowNearest;
 	private int samplerAtlas;
 
-	// Dynamic ring UBO + CPU WASM linear mirror + 64B constant VBO + 256B dummy UBO
+	// Dynamic ring UBO (triple-buffered for inter-frame overlap) + CPU WASM linear mirror + 64B constant VBO + 256B dummy UBO
+	private static final int RING_SLOTS = 3;
+	private final int[] ringBufHandles = new int[RING_SLOTS];
+	private int ringSlot;
 	private int ringBufHandle;
 	private ByteBuffer ringCpuBuf;
 	private long ringCpuAddr;
@@ -955,9 +958,8 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 		if (p == null || p.cacheKey == null || p.vertWgsl == null || p.fragWgsl == null || p.metaJson == null) {
 			return;
 		}
-		String packedVert = WGSL_CACHE_PREFIX + p.metaJson + WGSL_CACHE_VERT_SEP + p.vertWgsl;
 		out.put(p.cacheKey, new CachedPassSource(
-			packedVert, p.fragWgsl, p.hasCustomAlphaTest, p.marksScene,
+			null, null, p.hasCustomAlphaTest, p.marksScene,
 			p.vertWgsl, p.fragWgsl, p.metaJson));
 	}
 
@@ -1014,7 +1016,11 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 		this.ringCpuBuf = MemoryUtil.memAlloc(RING_BYTES);
 		this.ringCpuAddr = MemoryUtil.memAddress(this.ringCpuBuf);
 		MemoryUtil.memSet(this.ringCpuAddr, 0, RING_BYTES);
-		this.ringBufHandle = WebGpuPackBridge.createBuffer(RING_BYTES, BUF_UNIFORM | BUF_COPY_DST, "shaderpack-ubo-ring");
+		for (int i = 0; i < RING_SLOTS; i++) {
+			this.ringBufHandles[i] = WebGpuPackBridge.createBuffer(RING_BYTES, BUF_UNIFORM | BUF_COPY_DST, "shaderpack-ubo-ring-" + i);
+		}
+		this.ringSlot = 0;
+		this.ringBufHandle = this.ringBufHandles[0];
 		this.dummyUboHandle = WebGpuPackBridge.createBuffer(256, BUF_UNIFORM | BUF_COPY_DST, "shaderpack-dummy-ubo");
 		WebGpuPackBridge.writeBufferMem(this.dummyUboHandle, 0, this.ringCpuAddr, 256);
 
@@ -2533,6 +2539,8 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 
 	private void beginFrameRing() {
 		this.frameSeq++;
+		this.ringSlot = (this.ringSlot + 1) % RING_SLOTS;
+		this.ringBufHandle = this.ringBufHandles[this.ringSlot];
 		this.ringOffset = 0;
 		this.ringFlushed = 0;
 		this.ringOverflowed = false;
@@ -5365,8 +5373,12 @@ public final class WebGpuShaderPackRuntime implements ShaderPackBackend, WebGpuP
 		this.samplerLinear = this.samplerNearest = this.samplerRepeat = this.samplerRepeatNearest = 0;
 		this.samplerMip = this.samplerNearestMip = this.samplerShadowLinear = this.samplerShadowNearest = this.samplerAtlas = 0;
 
-		destroySafe(this.ringBufHandle);
+		for (int i = 0; i < RING_SLOTS; i++) {
+			destroySafe(this.ringBufHandles[i]);
+			this.ringBufHandles[i] = 0;
+		}
 		this.ringBufHandle = 0;
+		this.ringSlot = 0;
 		destroySafe(this.constVbHandle);
 		destroySafe(this.dummyUboHandle);
 		this.constVbHandle = 0;

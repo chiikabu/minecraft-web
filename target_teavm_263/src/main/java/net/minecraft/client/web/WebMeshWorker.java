@@ -110,8 +110,16 @@ public final class WebMeshWorker implements Web263MeshOffload.Bridge {
 		jsDispose();
 	}
 
+	@Override
+	public int resyncEpoch() {
+		return jsResyncEpoch();
+	}
+
 	@JSBody(script = "if (globalThis.__twitMesh && globalThis.__twitMesh.dispose) { globalThis.__twitMesh.dispose(); }")
 	private static native void jsDispose();
+
+	@JSBody(script = "return (globalThis.__twitMesh && globalThis.__twitMesh.resyncEpoch) ? (globalThis.__twitMesh.resyncEpoch() | 0) : 0;")
+	private static native int jsResyncEpoch();
 
 	@JSBody(script = "return globalThis.__twitMesh.caps() | 0;")
 	private static native int jsCaps();

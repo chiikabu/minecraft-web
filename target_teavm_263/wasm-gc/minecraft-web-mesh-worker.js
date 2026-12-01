@@ -1147,10 +1147,10 @@ function decodeWasmBase64(b64) {
 	return o === outLen ? out : out.slice(0, o);
 }
 
+var wasmMod = null;
 var wasmMesh = null;
 var wasmDefsSeen = 0;
 var wasmLastTags = null;
-var wasmDefHistory = [];
 
 function wasmMemU8(w) {
 	var b = w.mem.buffer;
@@ -1161,7 +1161,7 @@ function wasmMemU8(w) {
 	return w.memU8;
 }
 
-function initWasmMesh() {
+function compileWasmMesh() {
 	try {
 		if (typeof self !== "undefined" && self.__minecraftWebDisableWasmMesh) { return null; }
 		if (typeof location !== "undefined" && location && location.search &&
@@ -1171,7 +1171,15 @@ function initWasmMesh() {
 		if (typeof MESH_WASM_B64 !== "string" || MESH_WASM_B64.length < 16) { return null; }
 		var bytes = decodeWasmBase64(MESH_WASM_B64);
 		if (bytes.byteLength < 8 || bytes[0] !== 0 || bytes[1] !== 97 || bytes[2] !== 115 || bytes[3] !== 109) { return null; }
-		var mod = new WebAssembly.Module(bytes);
+		return new WebAssembly.Module(bytes);
+	} catch (e) {
+		return null;
+	}
+}
+
+function instantiateWasmMesh(mod) {
+	if (!mod) { return null; }
+	try {
 		var inst = new WebAssembly.Instance(mod, {});
 		var ex = inst && inst.exports;
 		if (!ex || !ex.memory ||
@@ -1208,17 +1216,18 @@ function initWasmMesh() {
 }
 
 function disableWasmToJs() {
-	var history = wasmDefHistory;
-	wasmDefHistory = [];
+	var needResync = wasmDefsSeen > 0;
+	wasmMod = null;
 	wasmMesh = null;
+	wasmDefsSeen = 0;
 	if (SIN === null) { initTrig(); }
 	resetDefs(lastResetStateCount);
-	for (var hi = 0; hi < history.length; hi++) {
-		try { readDefs(history[hi], true); } catch (e) { /* ignore */ }
-	}
 	if (wasmLastTags !== null) {
 		try { readTags(wasmLastTags); } catch (e) { /* ignore */ }
 		wasmLastTags = null;
+	}
+	if (needResync) {
+		try { postMessage({ wasmFallback: true }); } catch (e) {}
 	}
 }
 
@@ -1389,10 +1398,10 @@ function runJobWasm(w, buf, len) {
 }
 
 if (typeof self !== "undefined" && typeof postMessage === "function" && typeof importScripts === "function") {
-	wasmMesh = initWasmMesh();
+	wasmMod = compileWasmMesh();
 	MESH_WASM_B64 = null;
 	W_B64_LUT = null;
-	if (wasmMesh === null) { initTrig(); }
+	if (wasmMod === null) { initTrig(); }
 	self.onmessage = function (e) {
 		var d = e.data;
 		var buf, len;
@@ -1439,7 +1448,6 @@ if (typeof self !== "undefined" && typeof postMessage === "function" && typeof i
 						disableWasmToJs();
 						readDefs(buf);
 					} else {
-						wasmDefHistory.push(buf);
 						wasmDefsSeen++;
 					}
 				} else {
@@ -1449,7 +1457,21 @@ if (typeof self !== "undefined" && typeof postMessage === "function" && typeof i
 		} else if (kind[0] === 3) {
 			epoch = kind[1];
 			lastResetStateCount = len >= 16 ? (new Int32Array(buf, 0, 4)[3] | 0) : 0;
-			wasmDefHistory = [];
+			if (epoch < 0) {
+				// World exit / dispose sentinel: drop WebAssembly.Instance so 26 MiB linear memory is freed.
+				wasmMesh = null;
+				wasmDefsSeen = 0;
+				wasmLastTags = null;
+				if (wasmMod === null) { resetDefs(0); }
+				return;
+			}
+			if (wasmMesh === null && wasmMod !== null) {
+				wasmMesh = instantiateWasmMesh(wasmMod);
+				if (wasmMesh === null) {
+					wasmMod = null;
+					if (SIN === null) { initTrig(); }
+				}
+			}
 			if (wasmMesh !== null) {
 				wasmDefsSeen = 0;
 				wasmLastTags = null;
@@ -1470,12 +1492,15 @@ if (typeof self !== "undefined" && typeof postMessage === "function" && typeof i
 					disableWasmToJs();
 					readTags(buf);
 				}
+			} else if (wasmMod !== null) {
+				// World hasn't started yet; stash tags until MSG_RESET instantiates wasmMesh.
+				wasmLastTags = buf;
 			} else {
 				readTags(buf);
 			}
 		}
 	};
-	postMessage({ ready: true, caps: KERNEL_CAPS, capsHalo2: KERNEL_CAPS_HALO2, tags: true, wasm: wasmMesh !== null });
+	postMessage({ ready: true, caps: KERNEL_CAPS, capsHalo2: KERNEL_CAPS_HALO2, tags: true, wasm: wasmMod !== null });
 }
 
 if (typeof module !== "undefined") {

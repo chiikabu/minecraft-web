@@ -456,7 +456,7 @@ public class WebMain {
 			gpu.paceDone = function () {
 				if (gpu.inFlightCount > 0) { gpu.inFlightCount--; }
 				var w = gpu.inFlightWaiter;
-				if (w && gpu.inFlightCount <= 3) {
+				if (w && gpu.inFlightCount < 3) {
 					gpu.inFlightWaiter = null;
 					w();
 				}
@@ -470,7 +470,7 @@ public class WebMain {
 		}
 		gpu.inFlightCount++;
 		gpu.dev.queue.onSubmittedWorkDone().then(gpu.paceDone, gpu.paceErr);
-		if (gpu.inFlightCount <= 3) { cb(); } else { gpu.inFlightWaiter = cb; }
+		if (gpu.inFlightCount < 3) { cb(); } else { gpu.inFlightWaiter = cb; }
 		""")
 	private static native void paceGpuFrame(FrameCallback cb);
 

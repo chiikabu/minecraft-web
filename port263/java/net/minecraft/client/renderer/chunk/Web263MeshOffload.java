@@ -82,6 +82,10 @@ public final class Web263MeshOffload {
 
       default void onDispose() {
       }
+
+      default int resyncEpoch() {
+         return 0;
+      }
    }
 
    public interface Job {
@@ -183,6 +187,7 @@ public final class Web263MeshOffload {
 
    private static SectionCompiler epochCompiler;
    private static int epoch;
+   private static int lastResyncEpoch;
    private static boolean broken;
    private static byte[] known = new byte[0];
    private static int[] stateNeed = new int[0];
@@ -473,7 +478,9 @@ public final class Web263MeshOffload {
       }
 
       try {
-         if (compiler != epochCompiler) {
+         int resync = b.resyncEpoch();
+         if (compiler != epochCompiler || resync != lastResyncEpoch) {
+            lastResyncEpoch = resync;
             reset(compiler, b);
          }
 

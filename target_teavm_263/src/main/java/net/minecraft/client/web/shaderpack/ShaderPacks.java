@@ -203,6 +203,7 @@ public final class ShaderPacks {
 			System.out.println("[shaderpack] could not save the selection: " + e);
 		}
 		lsSet(LS_SELECTED, name == null ? "" : name);
+		ramCache.clear();
 		unload();
 		status = name == null ? "" : "Loads when the world is drawn";
 	}
@@ -515,6 +516,9 @@ public final class ShaderPacks {
 	 * 100-300 MB of FBOs and colortex targets are released and per-world state is reset cleanly.
 	 */
 	public static void onNoLevel() {
+		if (!ramCache.isEmpty()) {
+			ramCache.clear();
+		}
 		if (runtime != null || job != null || builtForName != null) {
 			unload();
 			if (selected != null) {
@@ -946,18 +950,21 @@ public final class ShaderPacks {
 
 	private static boolean startCompileFromCache(final Job j, final CachedPackData cached) {
 		try {
-			ShaderPack pack = cached.ramPack;
-			if (pack == null) {
+			ShaderPack tempPack = null;
+			String folder = cached.folder;
+			if (folder == null || cached.ramCustomImages == null || cached.ramCustomFlags == null) {
 				byte[] zip = j.zipBytes;
 				Map<String, byte[]> entries = zip == null ? null : WebZipPack.unzip(zip);
-				pack = entries == null ? null : ShaderPack.fromZipEntries(j.name, entries);
-				if (pack == null) {
+				tempPack = entries == null ? null : ShaderPack.fromZipEntries(j.name, entries);
+				if (tempPack == null) {
 					return false;
 				}
-				cached.ramPack = pack;
+				if (folder == null) {
+					folder = tempPack.dimensionFolder(j.dimension);
+					cached.folder = folder;
+				}
 			}
-			j.pack = pack;
-			PackPrograms programs = cached.toPackPrograms(pack, j.dimension);
+			PackPrograms programs = cached.toPackPrograms(folder, j.dimension);
 			if (programs == null) {
 				return false;
 			}
@@ -965,7 +972,7 @@ public final class ShaderPacks {
 			Map<String, byte[]> images = cached.ramCustomImages;
 			if (images == null || textureFlags == null) {
 				textureFlags = new HashMap<>();
-				images = customTextures(pack, programs, textureFlags);
+				images = customTextures(tempPack, programs, textureFlags);
 				cached.ramCustomImages = images;
 				cached.ramCustomFlags = textureFlags;
 			}
@@ -1231,7 +1238,7 @@ public final class ShaderPacks {
 		if (!j.cacheHit && shaderCacheEnabled && j.cacheKey != null) {
 			try {
 				CachedPackData cached = CachedPackData.from(j.name, programs, rt.exportFinalPassSources(),
-					j.pack, j.ramCustomImages, j.ramCustomFlags);
+					j.ramCustomImages, j.ramCustomFlags);
 				ramCache.put(j.cacheKey, cached);
 				byte[] payload = cached.serialize();
 				if (payload != null && payload.length > 0) {
@@ -1696,15 +1703,16 @@ public final class ShaderPacks {
 		int[] postPassIndices = new int[0];
 		Map<String, ShaderPackBackend.CachedPassSource> finalPasses = new LinkedHashMap<>();
 		// RAM-only helpers (not serialized to IDB) for <1 ms dimension switch hits
-		ShaderPack ramPack;
+		String folder;
 		Map<String, byte[]> ramCustomImages;
 		Map<String, Integer> ramCustomFlags;
 
 		static CachedPackData from(final String packName, final PackPrograms src,
 			final Map<String, ShaderPackBackend.CachedPassSource> finalPasses,
-			final ShaderPack ramPack, final Map<String, byte[]> ramImages, final Map<String, Integer> ramFlags) {
+			final Map<String, byte[]> ramImages, final Map<String, Integer> ramFlags) {
 			CachedPackData d = new CachedPackData();
 			d.packName = packName;
+			d.folder = src.folder;
 			d.sceneTarget = src.sceneTarget;
 			d.terrainMultiDraw = src.terrainMultiDraw;
 			d.webgpuMode = src.webgpuMode;
@@ -1732,7 +1740,6 @@ public final class ShaderPacks {
 			if (finalPasses != null) {
 				d.finalPasses.putAll(finalPasses);
 			}
-			d.ramPack = ramPack;
 			d.ramCustomImages = ramImages;
 			d.ramCustomFlags = ramFlags;
 			return d;
@@ -1784,8 +1791,8 @@ public final class ShaderPacks {
 			dst.consts.putAll(src.consts);
 		}
 
-		PackPrograms toPackPrograms(final ShaderPack pack, final String dimension) {
-			PackPrograms out = new PackPrograms(pack, dimension, null);
+		PackPrograms toPackPrograms(final String folder, final String dimension) {
+			PackPrograms out = new PackPrograms(folder, dimension);
 			out.sceneTarget = this.sceneTarget;
 			out.terrainMultiDraw = this.terrainMultiDraw;
 			out.webgpuMode = this.webgpuMode;

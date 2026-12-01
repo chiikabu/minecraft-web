@@ -910,12 +910,12 @@
         {
           "path": "port263/java/net/minecraft/client/gui/screens/multiplayer/ServerSelectionList.java",
           "edits": "port263/net/minecraft/client/gui/screens/multiplayer/ServerSelectionList.json",
-          "sha256": "af1aba8ac09f4951a3ea00eecd7f4d062aa44432e55fe8d48bb19717718284dc"
+          "sha256": "343e51a67531714c8baff769653ddcb22a9a8523be7405d430ea3caddae2aa17"
         },
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/gui/screens/multiplayer/ServerSelectionList.java",
           "edits": "twins/net/minecraft/client/gui/screens/multiplayer/ServerSelectionList.json",
-          "sha256": "6f510dde39000a8853597e03acc92fc99d04ae34f92e3a5e111ac4854f20b886"
+          "sha256": "4cd2282cac63a5c62e018f7b909fed0c76bc470d7286486f030f88d662189b65"
         }
       ]
     },
@@ -1265,7 +1265,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/client/renderer/LevelRenderer.java",
           "edits": "twins/net/minecraft/client/renderer/LevelRenderer.json",
-          "sha256": "2d892df4ea7a4bc199e373d9a0ab5aba138933e00fe3c5dfae0f967de3103db8"
+          "sha256": "0f8845ded34ae5c3c5846d5b84afb937c2a56dd8219408a33d942612c09003c0"
         }
       ]
     },
@@ -1332,7 +1332,7 @@
         {
           "path": "port263/java/net/minecraft/client/renderer/StagedVertexBuffer.java",
           "edits": "port263/net/minecraft/client/renderer/StagedVertexBuffer.json",
-          "sha256": "bdb34984065b2a746e3bd3c27eccec8b85c29367762c515a2732a802ba4da282"
+          "sha256": "03d1bf286cc566cb2232486a8f05f03048ce0754a8b5c3816669db1363dc3876"
         }
       ]
     },
