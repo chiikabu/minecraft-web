@@ -1,8 +1,57 @@
 [
   {
+    "start": 3095,
+    "delete": 0,
+    "insert": "   private static final boolean WEB263_LAZY = \"true\".equals(System.getProperty(\"web263.lazyModels\"));\n   private @Nullable ResourceManager web263DeferredManager;\n"
+  },
+  {
     "start": 3140,
     "delete": 0,
     "insert": "   private byte @Nullable [] web263FaceScratch;\n"
+  },
+  {
+    "start": 3144,
+    "delete": 0,
+    "insert": [
+      "public void web263EnsureLoaded() {\n      ResourceManager manager = this.web263DeferredManager;\n      if (manager != null) {\n         this.web263DeferredManager = null;\n         this.texture = this.web263LoadTexture(manager).orElse(null);\n   ",
+      {
+        "copy": 5125,
+        "length": 35
+      },
+      "   }\n   }\n\n   public void web263Cancel() {\n      this.web263DeferredManager = null;\n   }\n\n   "
+    ]
+  },
+  {
+    "start": 3261,
+    "delete": 0,
+    "insert": [
+      "\n      if (WEB263_LAZY && this.texture == null && this.web263DeferredManager == null) {\n         this.web263DeferredManager = manager",
+      {
+        "copy": 4636,
+        "length": 43
+      },
+      "\n      this.web263DeferredManager = null;\n      return this.web263LoadTexture(manager);\n   }\n\n   private",
+      {
+        "copy": 4962,
+        "length": 37
+      },
+      "web263LoadTextu",
+      {
+        "copy": 3195,
+        "length": 32
+      },
+      ") {"
+    ]
+  },
+  {
+    "start": 5077,
+    "delete": 0,
+    "insert": "      if (this.web263DeferredManager != null) {\n         return;\n      }\n"
+  },
+  {
+    "start": 6193,
+    "delete": 0,
+    "insert": "      if (this.web263DeferredManager != null) {\n         this.web263EnsureLoaded();\n      }\n"
   },
   {
     "start": 8413,
@@ -147,6 +196,11 @@
       },
       "\n               pos = web263EncodeFaceBytes(out, pos, relativeCellX, relativeCellZ, direction.get3DDataValue(), 16);\n            }\n         }\n      }\n      return pos;\n   }\n\n"
     ]
+  },
+  {
+    "start": 15565,
+    "delete": 0,
+    "insert": "      this.web263DeferredManager = null;\n"
   },
   {
     "start": 15654,

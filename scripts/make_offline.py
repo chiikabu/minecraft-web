@@ -1020,6 +1020,39 @@ BOOT = r""""use strict";
 			stage("Unpacking", 3);
 			await idle();
 
+			function packArchive(entries) {
+				var te = new TextEncoder();
+				var names = Object.keys(entries);
+				var hdrSize = 12;
+				var encodedNames = [];
+				var dataSize = 0;
+				for (var i = 0; i < names.length; i++) {
+					var nb = te.encode(names[i]);
+					encodedNames.push(nb);
+					hdrSize += 12 + nb.length;
+					dataSize += entries[names[i]].byteLength;
+				}
+				var out = new Uint8Array(hdrSize + dataSize);
+				out.set([77, 67, 88, 90, 48, 48, 49, 0], 0);
+				var dv = new DataView(out.buffer);
+				dv.setUint32(8, names.length, true);
+				var hCur = 12, dCur = hdrSize;
+				for (var j = 0; j < names.length; j++) {
+					var nBytes = encodedNames[j];
+					var payload = entries[names[j]];
+					dv.setUint16(hCur, nBytes.length, true);
+					dv.setUint16(hCur + 2, 0, true);
+					dv.setUint32(hCur + 4, dCur, true);
+					dv.setUint32(hCur + 8, payload.byteLength, true);
+					hCur += 12;
+					out.set(nBytes, hCur);
+					hCur += nBytes.length;
+					out.set(payload, dCur);
+					dCur += payload.byteLength;
+				}
+				return out;
+			}
+
 			var wasmEl = document.getElementById("p-wasm");
 			var restEl = document.getElementById("p-rest");
 			var td = new TextDecoder();
@@ -1029,19 +1062,25 @@ BOOT = r""""use strict";
 			var earlyParsedIndex = null;
 			var earlyPanoramaStarted = false;
 			var pendingOfflineCacheWrite = null;
+			var offlineCache = null;
+			var structKey = null;
 
 			if (wasmEl && restEl) {
 				var cacheKey = getCacheKey();
 				var skipCache = /[?&]nocache=1(?:[&]|$)/.test(location.search || "");
-				var offlineCache = (!skipCache && cacheKey && window.__minecraftInstallOfflineCache)
+				offlineCache = (!skipCache && cacheKey && window.__minecraftInstallOfflineCache)
 					? window.__minecraftInstallOfflineCache() : null;
 				var wasmKey = cacheKey + ":wasm";
 				var restKey = cacheKey + ":rest";
+				structKey = cacheKey + ":structures";
+				var hasStructMeta = !!document.querySelector('meta[name="minecraft-has-structures"]');
 				var warmHit = false;
 
 				var mayHaveCache = true;
 				if (offlineCache && window.__minecraftHasCacheHints) {
-					mayHaveCache = window.__minecraftHasCacheHints(offlineCache, [wasmKey, restKey]);
+					mayHaveCache = window.__minecraftHasCacheHints(
+						offlineCache, hasStructMeta ? [wasmKey, restKey, structKey] : [wasmKey, restKey]
+					);
 				}
 				if (offlineCache && mayHaveCache) {
 					try {
@@ -1052,12 +1091,25 @@ BOOT = r""""use strict";
 							}
 							return null;
 						});
-						var cachedRestP = Promise.resolve(offlineCache.get(restKey)).catch(function () { return null; });
+						var cachedRestP = Promise.resolve(offlineCache.get(restKey)).catch(function () { return null; }).then(function (rawRest) {
+							if (!rawRest || !rawRest.length) { return null; }
+							var unpackedRest = window.__minecraftArchiveUnpack(rawRest);
+							if (unpackedRest && unpackedRest.index && unpackedRest.assets) {
+								try {
+									earlyParsedIndex = buildParsedAssetsIndex(td.decode(unpackedRest.index));
+									if (earlyParsedIndex) {
+										predecodePanorama(earlyParsedIndex, unpackedRest.assets);
+										earlyPanoramaStarted = true;
+									}
+								} catch (e) {}
+							}
+							return unpackedRest;
+						});
 						var cachedPair = await Promise.all([cachedWasmP, cachedRestP]);
 						cachedWasmP = null;
 						cachedRestP = null;
-						if (cachedPair[0] && cachedPair[1] && cachedPair[1].length) {
-							rest = window.__minecraftArchiveUnpack(cachedPair[1]);
+						if (cachedPair[0] && cachedPair[1]) {
+							rest = cachedPair[1];
 							wasm = cachedPair[0];
 							cachedPair = null;
 							warmHit = true;
@@ -1069,9 +1121,11 @@ BOOT = r""""use strict";
 						} else {
 							if (window.__minecraftRemoveCacheHint) {
 								if (!cachedPair[0]) { window.__minecraftRemoveCacheHint(offlineCache, wasmKey); }
-								if (!cachedPair[1] || !cachedPair[1].length) { window.__minecraftRemoveCacheHint(offlineCache, restKey); }
+								if (!cachedPair[1]) { window.__minecraftRemoveCacheHint(offlineCache, restKey); }
 							}
 							cachedPair = null;
+							earlyParsedIndex = null;
+							earlyPanoramaStarted = false;
 							if (compilePromise) {
 								compilePromise.catch(function () {});
 								compilePromise = null;
@@ -1081,6 +1135,8 @@ BOOT = r""""use strict";
 						cachedWasmP = null;
 						cachedRestP = null;
 						cachedPair = null;
+						earlyParsedIndex = null;
+						earlyPanoramaStarted = false;
 						if (compilePromise) { compilePromise.catch(function () {}); }
 						warmHit = false;
 						wasm = null;
@@ -1127,6 +1183,7 @@ BOOT = r""""use strict";
 							cache: offlineCache,
 							wasmKey: wasmKey,
 							restKey: restKey,
+							structKey: structKey,
 							wasm: wasm,
 							rest: rawRestToCache
 						};
@@ -1236,8 +1293,45 @@ BOOT = r""""use strict";
 			}
 			window.__minecraftAssetsIndex = parsedIndex ? parsedIndex.obj : td.decode(rest.index);
 			window.__minecraftParsedAssetsIndex = parsedIndex;
+			if (rest.structures && rest.structures.length && rest.structures_index && rest.structures_index.length) {
+				window.__minecraftStructuresReady = {
+					bin: rest.structures.slice(),
+					index: td.decode(rest.structures_index)
+				};
+				window.__minecraftReleaseStructures = function () {
+					window.__minecraftStructuresReady = null;
+				};
+			} else if (meta.hasStructures && offlineCache && structKey) {
+				var lazyStructPromise = null;
+				var sStore = offlineCache, sKey = structKey;
+				window.__minecraftEnsureStructures = function () {
+					if (window.__minecraftStructuresReady) {
+						return Promise.resolve(window.__minecraftStructuresReady);
+					}
+					if (!lazyStructPromise) {
+						lazyStructPromise = Promise.resolve(sStore.get(sKey)).then(function (rawS) {
+							if (!rawS || !rawS.length) {
+								if (window.__minecraftRemoveCacheHint) { window.__minecraftRemoveCacheHint(sStore, sKey); }
+								return null;
+							}
+							var sEnt = window.__minecraftArchiveUnpack(rawS);
+							if (!sEnt || !sEnt.structures || !sEnt.structures_index) { return null; }
+							var ready = { bin: sEnt.structures, index: td.decode(sEnt.structures_index) };
+							window.__minecraftStructuresReady = ready;
+							return ready;
+						}, function () {
+							return null;
+						});
+					}
+					return lazyStructPromise;
+				};
+				window.__minecraftReleaseStructures = function () {
+					window.__minecraftStructuresReady = null;
+					lazyStructPromise = null;
+				};
+			}
 			// Only slice assets.bin if non-asset slack in the backing buffer exceeds 16 MiB
-			// (avoids a 50-65 MB peak RAM spike and memcpy on default 2-stream offline boots).
+			// (avoids a peak RAM spike and memcpy on default 2-stream offline boots).
 			var assets = (rest.assets.buffer.byteLength - rest.assets.byteLength > 16 * 1024 * 1024)
 				? rest.assets.slice() : rest.assets;
 			if (!earlyPanoramaStarted) {
@@ -1362,9 +1456,10 @@ BOOT = r""""use strict";
 				var job = pendingOfflineCacheWrite;
 				pendingOfflineCacheWrite = null;
 				if (!job || !job.cache) { return; }
-				var cStore = job.cache, wKey = job.wasmKey, rKey = job.restKey;
+				var cStore = job.cache, wKey = job.wasmKey, rKey = job.restKey, sKey = job.structKey;
 				var wRef = job.wasm, rRef = job.rest;
 				job.wasm = null; job.rest = null;
+				var keepKeys = [wKey, rKey];
 				Promise.resolve().then(function () {
 					if (!wRef) { return; }
 					var buf = wRef; wRef = null;
@@ -1373,12 +1468,44 @@ BOOT = r""""use strict";
 					});
 				}).catch(function () {}).then(function () {
 					if (!rRef) { return; }
-					var buf = rRef; rRef = null;
-					return Promise.resolve(cStore.put(rKey, buf)).then(function () {
-						if (window.__minecraftAddCacheHint) { window.__minecraftAddCacheHint(cStore, rKey); }
-						if (window.__minecraftPruneStore) {
-							return window.__minecraftPruneStore(cStore, [wKey, rKey]);
+					var rawBuf = rRef; rRef = null;
+					var slimBuf = rawBuf;
+					var structBuf = null;
+					if (sKey) {
+						try {
+							var ents = window.__minecraftArchiveUnpack(rawBuf);
+							if (ents && ents.structures && ents.structures.length && ents.structures_index && ents.structures_index.length) {
+								structBuf = packArchive({ structures: ents.structures, structures_index: ents.structures_index });
+								var slimEnts = {};
+								var ek = Object.keys(ents);
+								for (var ei = 0; ei < ek.length; ei++) {
+									if (ek[ei] !== "structures" && ek[ei] !== "structures_index") {
+										slimEnts[ek[ei]] = ents[ek[ei]];
+									}
+								}
+								slimBuf = packArchive(slimEnts);
+								keepKeys.push(sKey);
+							}
+						} catch (e) {
+							slimBuf = rawBuf;
+							structBuf = null;
 						}
+					}
+					rawBuf = null;
+					var pStruct = structBuf
+						? Promise.resolve(cStore.put(sKey, structBuf)).then(function () {
+							if (window.__minecraftAddCacheHint) { window.__minecraftAddCacheHint(cStore, sKey); }
+						})
+						: Promise.resolve();
+					structBuf = null;
+					return pStruct.then(function () {
+						var b = slimBuf; slimBuf = null;
+						return Promise.resolve(cStore.put(rKey, b)).then(function () {
+							if (window.__minecraftAddCacheHint) { window.__minecraftAddCacheHint(cStore, rKey); }
+							if (window.__minecraftPruneStore) {
+								return window.__minecraftPruneStore(cStore, keepKeys);
+							}
+						});
 					});
 				}).catch(function () {});
 			}
@@ -1599,26 +1726,15 @@ def build_archive(sounds_mode, xz_preset, xz_extreme, zig, shaderpacks_dir=None,
     _check_index_html()
 
     if shared_cache is not None and "assets_opt" in shared_cache:
-        assets, index, opt_counts, raw_assets_len = shared_cache["assets_opt"]
-        print("[%s] OPT pre-unpack: reused cached assets %.1f MB -> %.1f MB" % (
-            sounds_mode, raw_assets_len / 1e6, len(assets) / 1e6), flush=True)
+        assets, index, struct_assets, struct_index, opt_counts, raw_assets_len = shared_cache["assets_opt"]
+        print("[%s] OPT pre-unpack: reused cached assets %.1f MB -> %.1f MB (+ structures %.1f MB)" % (
+            sounds_mode, raw_assets_len / 1e6, len(assets) / 1e6, len(struct_assets) / 1e6), flush=True)
     else:
         raw_assets = gzip.decompress(read(os.path.join(SRC, "assets.bin.gz")))
         raw_index = gzip.decompress(read(os.path.join(SRC, "assets_index.json.gz")))
         spans_map = _decode_index_spans(json.loads(raw_index.decode("utf-8")))
         extra_chunks = []
         cursor = len(raw_assets)
-        struct_bin_path = os.path.join(SRC, "structures.bin.gz")
-        struct_idx_path = os.path.join(SRC, "structures_index.json.gz")
-        if os.path.isfile(struct_bin_path) and os.path.isfile(struct_idx_path):
-            s_bin = gzip.decompress(read(struct_bin_path))
-            s_spans = _decode_index_spans(json.loads(gzip.decompress(read(struct_idx_path)).decode("utf-8")))
-            for s_path, (s_off, s_len) in sorted(s_spans.items()):
-                if s_path in spans_map:
-                    continue
-                spans_map[s_path] = (cursor + s_off, s_len)
-            extra_chunks.append(s_bin)
-            cursor += len(s_bin)
         lazy_path = os.path.join(SRC, "lazy_assets.json")
         if os.path.isfile(lazy_path):
             lazy_map = json.loads(text(lazy_path))
@@ -1645,10 +1761,20 @@ def build_archive(sounds_mode, xz_preset, xz_extreme, zig, shaderpacks_dir=None,
             ).encode("utf-8")
         assets, index, opt_counts = optimize_assets_bundle(raw_assets, raw_index)
         raw_assets_len = len(raw_assets)
+        struct_assets, struct_index = b"", b""
+        struct_bin_path = os.path.join(SRC, "structures.bin.gz")
+        struct_idx_path = os.path.join(SRC, "structures_index.json.gz")
+        if os.path.isfile(struct_bin_path) and os.path.isfile(struct_idx_path):
+            s_raw_bin = gzip.decompress(read(struct_bin_path))
+            s_raw_idx = gzip.decompress(read(struct_idx_path))
+            struct_assets, struct_index, s_counts = optimize_assets_bundle(s_raw_bin, s_raw_idx)
+            for ck in opt_counts:
+                opt_counts[ck] += s_counts[ck]
+            raw_assets_len += len(s_raw_bin)
         if shared_cache is not None:
-            shared_cache["assets_opt"] = (assets, index, opt_counts, raw_assets_len)
-        print("[%s] OPT pre-unpack: assets %.1f MB -> %.1f MB (nbt=%d, zip=%d, png=%d, json=%d)" % (
-            sounds_mode, raw_assets_len / 1e6, len(assets) / 1e6,
+            shared_cache["assets_opt"] = (assets, index, struct_assets, struct_index, opt_counts, raw_assets_len)
+        print("[%s] OPT pre-unpack: assets %.1f MB -> %.1f MB (+ structures %.1f MB, nbt=%d, zip=%d, png=%d, json=%d)" % (
+            sounds_mode, raw_assets_len / 1e6, len(assets) / 1e6, len(struct_assets) / 1e6,
             opt_counts["nbt"], opt_counts["zip"], opt_counts["png"], opt_counts["json"]), flush=True)
 
     objects, sha_map, sounds, languages, ogvp_meta, ogvp_audio, ogvp_wasm = object_pack(
@@ -1682,6 +1808,7 @@ def build_archive(sounds_mode, xz_preset, xz_extreme, zig, shaderpacks_dir=None,
         "sounds.json": packed_sounds_json,
     }
     meta = {"version": version, "files": files, "objects": sha_map, "sounds": sounds_mode,
+            "hasStructures": bool(struct_assets and struct_index),
             "wasmSha256": sha256(wasm), "runtimeSha256": sha256(runtime), "assetsSha256": sha256(assets),
             "built": time.strftime("%Y-%m-%dT%H:%M:%S")}
     if ogvp_audio:
@@ -1699,6 +1826,9 @@ def build_archive(sounds_mode, xz_preset, xz_extreme, zig, shaderpacks_dir=None,
         "assets": assets,
         "objects": objects,
     }
+    if struct_assets and struct_index:
+        rest_entries["structures"] = struct_assets
+        rest_entries["structures_index"] = struct_index
     shader_warm_path = os.path.join(SRC, "shader-warm.json")
     if os.path.isfile(shader_warm_path):
         sw_bytes, _ = _opt_json(read(shader_warm_path))
@@ -1726,8 +1856,10 @@ def build_archive(sounds_mode, xz_preset, xz_extreme, zig, shaderpacks_dir=None,
         rest_entries["shaderpacks"] = packs
         print("[%s] shader packs: %d, %.1f MB" % (sounds_mode, len(pack_spans), len(packs) / 1e6), flush=True)
 
-    print("[%s] 2-stream archive: wasm %.1f MB | rest: assets %.1f MB, objects %.1f MB (%d sounds%s), %d packed JS; xz -%d%s ..." % (
-        sounds_mode, len(wasm) / 1e6, len(assets) / 1e6, len(objects) / 1e6, len(sounds),
+    print("[%s] 2-stream archive: wasm %.1f MB | rest: assets %.1f MB%s, objects %.1f MB (%d sounds%s), %d packed JS; xz -%d%s ..." % (
+        sounds_mode, len(wasm) / 1e6, len(assets) / 1e6,
+        (" + structures %.1f MB" % (len(struct_assets) / 1e6)) if struct_assets else "",
+        len(objects) / 1e6, len(sounds),
         (", OGVP-V4 %.2f MB raw audio" % (len(ogvp_audio) / 1e6)) if ogvp_audio else "",
         len(PACKED_SCRIPTS), xz_preset, "e" if xz_extreme else ""), flush=True)
     if shared_cache is not None and "loader_wasm" in shared_cache:
@@ -1756,6 +1888,7 @@ def build_archive(sounds_mode, xz_preset, xz_extreme, zig, shaderpacks_dir=None,
             raise ValueError("archive round trip failed")
     unpacked_rest = unpack_container(rest_packed)
     if unpacked_rest["assets"] != assets or unpacked_rest["objects"] != objects \
+            or (struct_assets and (unpacked_rest.get("structures") != struct_assets or unpacked_rest.get("structures_index") != struct_index)) \
             or (pack_spans and unpacked_rest["shaderpacks"] != packs) \
             or ("shader_warm" in rest_entries and unpacked_rest["shader_warm"] != rest_entries["shader_warm"]) \
             or (ogvp_meta and (unpacked_rest["ogvp_meta"] != ogvp_meta or unpacked_rest["ogvp_wasm"] != ogvp_wasm)):
@@ -1988,9 +2121,13 @@ def render(fmt, parts, archive, variant, html_encoding="b122"):
         '<meta name="theme-color" content="%s" />' % BG,
         '<meta name="minecraft-build" content="%s" />' % build_tag,
         '<meta name="minecraft-cache-key" content="%s" />' % cache_key,
+    ]
+    if archive["meta"].get("hasStructures"):
+        head.append('<meta name="minecraft-has-structures" content="1" />')
+    head.extend([
         '<link rel="icon" href="%s" />' % parts["icon"],
         style,
-    ]
+    ])
     if xml:
         head.append(script(XML_PRELUDE, "xml prelude"))
     for name, source in parts["scripts"]:
