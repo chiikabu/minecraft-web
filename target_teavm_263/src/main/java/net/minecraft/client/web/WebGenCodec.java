@@ -25,7 +25,7 @@ import net.minecraft.world.level.levelgen.structure.pools.JigsawJunction;
 import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
 
 final class WebGenCodec {
-	static final int PROTOCOL = 2;
+	static final int PROTOCOL = 3;
 	static final byte INIT = 1;
 	static final byte JOB = 2;
 	static final byte READY = 3;
@@ -176,7 +176,7 @@ final class WebGenCodec {
 		LevelChunkSection[] sections = chunk.getSections();
 		buf.writeVarInt(sections.length);
 		for (LevelChunkSection s : sections) {
-			s.write(buf);
+			s.web263WriteTerrain(buf);
 		}
 		writeHeightmap(buf, chunk, Heightmap.Types.WORLD_SURFACE_WG);
 		writeHeightmap(buf, chunk, Heightmap.Types.OCEAN_FLOOR_WG);
@@ -202,10 +202,7 @@ final class WebGenCodec {
 			throw new IllegalStateException("section count " + n + " != " + sections.length);
 		}
 		for (LevelChunkSection s : sections) {
-			s.read(buf);
-			if (!s.hasOnlyAir() || s.hasFluid()) {
-				s.recalcBlockCounts();
-			}
+			s.web263ReadTerrain(buf);
 		}
 		readHeightmap(buf, chunk, Heightmap.Types.WORLD_SURFACE_WG);
 		readHeightmap(buf, chunk, Heightmap.Types.OCEAN_FLOOR_WG);

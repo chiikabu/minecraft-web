@@ -415,6 +415,10 @@ public final class WebWorkerServer extends MinecraftServer {
 			server.halt(false);
 		}
 		net.minecraft.server.Web263SpawnBiomes.clear();
+		net.minecraft.util.profiling.metrics.MetricsRegistry.INSTANCE.clear();
+		net.minecraft.world.level.levelgen.feature.FeatureCountTracker.clearCounts();
+		net.minecraft.world.level.block.RedstoneTorchBlock.web263ClearRecentToggles();
+		net.minecraft.world.level.chunk.storage.SerializableChunkData.web263ClearBiomeLookupCache();
 		WebSimdKernels.releaseTransientArenas();
 		discardPrewarm();
 		startPrewarm();

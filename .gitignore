@@ -324,3 +324,10 @@ relays.local.txt
 /port263/java/net/minecraft/network/protocol/game/ClientboundLightUpdatePacketData.java
 /port263/java/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
 /port263/java/net/minecraft/world/entity/ai/Brain.java
+/port263/java/net/minecraft/util/profiling/metrics/MetricsRegistry.java
+/port263/java/net/minecraft/world/level/LocalMobCapCalculator.java
+/port263/java/net/minecraft/world/level/block/RedstoneTorchBlock.java
+/port263/java/net/minecraft/world/level/levelgen/NoiseChunk.java
+/port263/java/net/minecraft/world/level/levelgen/densityfunction/op/ClampFunction.java
+/port263/java/net/minecraft/world/level/levelgen/densityfunction/op/InterpolatedFunction.java
+/port263/java/net/minecraft/world/level/levelgen/densityfunction/op/UnaryFunction.java

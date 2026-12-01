@@ -83,7 +83,17 @@
         "copy": 4441,
         "length": 36
       },
-      "d = this.data;\n      Palette<T> palette = d.palette;\n      int pSize = palette.getSize();\n      if (pSize <= 0 || pSize > paletteOut.length) {\n         return -1;\n      }\n      for (int i = 0; i < pSize; i++) {\n         paletteOut[i] = palette.valueFor(i);\n      }\n      if (pSize > 1) {\n         d.storage.unpack(indexOut);\n      }\n      return pSize;\n   }\n\n   private static final ThreadLocal<int[]> WEB263_SCAN_INDICES = ThreadLocal.withInitial(() -> new int[4096]);\n   private static final ThreadLocal<int[]> WEB263_SCAN_IDS = ThreadLocal.withInitial(() -> new int[4096]);\n\n   public boolean web263FindBlocks(\n      final int originX,\n      final int originY,\n      final int originZ,\n      final Predicate<T> predicate,\n      final java.util.function.BiConsumer<net.minecraft.core.BlockPos, T> consumer,\n      final net.minecraft.core.BlockPos.MutableBlockPos scratchPos\n   ",
+      "d = this.data;\n      Palette<T> palette = d.palette;\n      int pSize = palette.getSize();\n      if (pSize <= 0 || pSize > paletteOut.length) {\n         return -1;\n      }\n      for (int i = 0; i < pSize; i++) {\n         paletteOut[i] = palette.valueFor(i);\n      }\n      if (pSize > 1) {\n         d.storage.unpack(indexOut);\n      }\n      return pSize;\n   }\n\n   public int web263CopyPalette(final Object[] paletteOut",
+      {
+        "copy": 5969,
+        "length": 37
+      },
+      " = this.data;\n      Palette<T> palette = d.palette;\n      int pSize = palette.getSize();\n      if (pSize <= 0 || pSize > paletteOut.length) {\n         return -1;\n      }\n      for (int i = 0; i < pSize; i++) {\n         paletteOut[i] = palette.valueFor(i);\n      }\n      return pSize;\n   }\n\n   public long web263UsedMask(final int pSize) {\n      if (pSize <= 1) {\n         return pSize == 1 ? 1L : 0L;\n      }\n      if (pSize > 64) {\n         return -1L;\n      }",
+      {
+        "copy": 5972,
+        "length": 34
+      },
+      " = this.data;\n      if (d.storage instanceof SimpleBitStorage sbs) {\n         long fullMask = pSize == 64 ? -1L : ((1L << pSize) - 1L);\n         return sbs.web263UsedMask(fullMask);\n      }\n      return -1L;\n   }\n\n   public void web263UnpackStorage(final int[] indexOut) {\n      this.data.storage.unpack(indexOut);\n   }\n\n   public void web263UnpackRow(final int startIndex, final int count, final int[] indexOut) {\n      BitStorage st = this.data.storage;\n      if (st instanceof SimpleBitStorage sbs) {\n         sbs.web263UnpackRange(startIndex, count, indexOut);\n      } else {\n         for (int i = 0; i < count; i++) {\n            indexOut[i] = st.get(startIndex + i);\n         }\n      }\n   }\n\n   private static final ThreadLocal<int[]> WEB263_SCAN_INDICES = ThreadLocal.withInitial(() -> new int[4096]);\n   private static final ThreadLocal<int[]> WEB263_SCAN_IDS = ThreadLocal.withInitial(() -> new int[4096]);\n\n   public boolean web263FindBlocks(\n      final int originX,\n      final int originY,\n      final int originZ,\n      final Predicate<T> predicate,\n      final java.util.function.BiConsumer<net.minecraft.core.BlockPos, T> consumer,\n      final net.minecraft.core.BlockPos.MutableBlockPos scratchPos\n   ",
       {
         "copy": 5969,
         "length": 37

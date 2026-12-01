@@ -7,7 +7,7 @@
   {
     "start": 2679,
     "delete": 0,
-    "insert": "   @SuppressWarnings(\"unchecked\")\n   private Sensor<? super E>[] web263Sensors = (Sensor<? super E>[])WEB263_EMPTY_SENSORS;\n   private BehaviorControl<? super E> @Nullable [] web263ActiveBehaviors;\n   private BehaviorControl<? super E> @Nullable [] web263AllBehaviors;\n   private final ObjectArrayList<MemorySlot<?>> web263ExpiringSlots = new ObjectArrayList<>();\n"
+    "insert": "   @SuppressWarnings(\"unchecked\")\n   private Sensor<? super E>[] web263Sensors = (Sensor<? super E>[])WEB263_EMPTY_SENSORS;\n   private BehaviorControl<? super E> @Nullable [] web263ActiveBehaviors;\n   private int @Nullable [] web263ActiveEntryIndices;\n   private BehaviorControl<? super E> @Nullable [] web263AllBehaviors;\n   private final ObjectArrayList<MemorySlot<?>> web263ExpiringSlots = new ObjectArrayList<>();\n"
   },
   {
     "start": 4398,
@@ -55,7 +55,22 @@
     "start": 10366,
     "delete": 0,
     "insert": [
-      "   @SuppressWarnings(\"unchecked\")\n   private BehaviorControl<? super E>[] web263GetAllBehaviors() {\n      BehaviorControl<? super E>[] cached = this.web263AllBehaviors;\n      if (cached != null) {\n         return cached;\n      }\n      if (this.availableBehaviorsByPriority.isEmpty()) {\n         cached = (BehaviorControl<? super E>[])WEB263_EMPTY_BEHAVIORS;\n      } else {\n         ObjectArrayList<BehaviorControl<? super E>> flat = new ObjectArrayList<>();\n         ",
+      "   @SuppressWarnings(\"unchecked\")\n   private BehaviorControl<? super E>[] web263GetAllBehaviors() {\n",
+      {
+        "copy": 14010,
+        "length": 32
+      },
+      "[] cached = this.web263AllBehaviors;\n      if (cached != null) {\n         return cached;\n      }\n      if (",
+      {
+        "copy": 17405,
+        "length": 43
+      },
+      ") {\n         cached = (BehaviorControl<? super E>[])WEB263_EMPTY_BEHAVIORS;\n      } else {\n         ObjectArray",
+      {
+        "copy": 10411,
+        "length": 33
+      },
+      "flat = new ObjectArrayList<>();\n         ",
       {
         "copy": 10559,
         "length": 122
@@ -75,7 +90,22 @@
         "copy": 10939,
         "length": 57
       },
-      "\n         cached = flat.isEmpty() ? (BehaviorControl<? super E>[])WEB263_EMPTY_BEHAVIORS : flat.toArray(new BehaviorControl[0]);\n      }\n      this.web263AllBehaviors = cached;\n      return cached;\n   }\n\n   @SuppressWarnings(\"unchecked\")\n   private BehaviorControl<? super E>[] web263GetActiveBehaviors() {\n      BehaviorControl<? super E>[] cached = this.web263ActiveBehaviors;\n      if (cached != null) {\n         return cached;\n      }\n      if (this.availableBehaviorsByPriority.isEmpty() || this.activeActivities.isEmpty()) {\n         cached = (BehaviorControl<? super E>[])WEB263_EMPTY_BEHAVIORS;\n      } else {\n         ObjectArrayList<BehaviorControl<? super E>> flat = new ObjectArrayList<>();\n         ",
+      "\n         cached = flat.isEmpty() ? (BehaviorControl<? super E>[])WEB263_EMPTY_BEHAVIORS : flat.toArray(new BehaviorControl[0]);\n      }\n      this.web263AllBehaviors = cached;\n      return cached;\n   }\n\n   @SuppressWarnings(\"unchecked\")\n   private BehaviorControl<? super E>[] web263GetActiveBehaviors() {\n",
+      {
+        "copy": 14010,
+        "length": 32
+      },
+      "[] cached = this.web263ActiveBehaviors;\n      if (cached != null) {\n         return cached;\n      }\n      int[] entryIndices;\n      if (",
+      {
+        "copy": 17405,
+        "length": 43
+      },
+      " || this.activeActivities.isEmpty()) {\n         cached = (BehaviorControl<? super E>[])WEB263_EMPTY_BEHAVIORS;\n         entryIndices = new int[0];\n      } else {\n         ObjectArray",
+      {
+        "copy": 10411,
+        "length": 33
+      },
+      "flat = new ObjectArrayList<>();\n         it.unimi.dsi.fastutil.ints.IntArrayList entryIdxList = new it.unimi.dsi.fastutil.ints.IntArrayList();\n         int entryIdx = 0;\n         ",
       {
         "copy": 15624,
         "length": 122
@@ -98,9 +128,24 @@
       "\n                     flat.add(behavior",
       {
         "copy": 16209,
-        "length": 64
+        "length": 3
       },
-      "\n         cached = flat.isEmpty() ? (BehaviorControl<? super E>[])WEB263_EMPTY_BEHAVIORS : flat.toArray(new BehaviorControl[0]);\n      }\n      this.web263ActiveBehaviors = cached;\n      return cached;\n   }\n\n"
+      "                     entryIdxList.add(entryIdx);\n",
+      {
+        "copy": 16212,
+        "length": 37
+      },
+      "               entryIdx++;\n",
+      {
+        "copy": 16249,
+        "length": 24
+      },
+      "\n         if (flat.isEmpty()) {\n            cached = (BehaviorControl<? super E>[])WEB263_EMPTY_BEHAVIORS;\n            entryIndices = new int[0]",
+      {
+        "copy": 8014,
+        "length": 32
+      },
+      "cached = flat.toArray(new BehaviorControl[0]);\n            entryIndices = entryIdxList.toIntArray();\n         }\n      }\n      this.web263ActiveBehaviors = cached;\n      this.web263ActiveEntryIndices = entryIndices;\n      return cached;\n   }\n\n"
     ]
   },
   {
@@ -318,7 +363,7 @@
   {
     "start": 15743,
     "delete": 0,
-    "insert": ";\n      for (int i = 0, n = active.length; i < n; i++"
+    "insert": ";\n      int[] activeEntryIndices = this.web263ActiveEntryIndices;\n      for (int i = 0, n = active.length; i < n; i++"
   },
   {
     "start": 15756,
@@ -344,6 +389,72 @@
     "start": 16211,
     "delete": 51,
     "insert": ""
+  },
+  {
+    "start": 16263,
+    "delete": 0,
+    "insert": [
+      "            if (this.web263ActiveBehaviors != active) {\n               this.web263ContinueStartAfterMutation(level, body, time, activeEntryIndices[i], behavior);\n               return;",
+      {
+        "copy": 12448,
+        "length": 43
+      },
+      "private void web263ContinueStartAfterMutation(\n      final ServerLevel level,\n      final E body,\n      final long time,\n      final int triggerEntryIdx,\n      final BehaviorControl<? super E> triggerBehavior\n   ) {\n      int entryIdx = 0;\n      ",
+      {
+        "copy": 15624,
+        "length": 246
+      },
+      "\n            if (entryIdx < triggerEntryIdx) {\n               entryIdx++;\n               continue;\n            }\n            if (entryIdx == triggerEntryIdx) {\n               boolean pastTrigger = false;\n               ",
+      {
+        "copy": 16010,
+        "length": 78
+      },
+      "\n                  if (!pastTrigger) {\n                     if (behavior == triggerBehavior) {\n                        pastTrigger = true;\n   ",
+      {
+        "copy": 16212,
+        "length": 35
+      },
+      "      continue",
+      {
+        "copy": 16210,
+        "length": 37
+      },
+      "   ",
+      {
+        "copy": 16107,
+        "length": 45
+      },
+      "\n                     ",
+      {
+        "copy": 16174,
+        "length": 88
+      },
+      " else ",
+      {
+        "copy": 15947,
+        "length": 35
+      },
+      "behavioursForActivity.getKey())) {\n               ",
+      {
+        "copy": 16420,
+        "length": 41
+      },
+      {
+        "copy": 16051,
+        "length": 37
+      },
+      "\n                  ",
+      {
+        "copy": 16107,
+        "length": 45
+      },
+      "\n                     ",
+      {
+        "copy": 16174,
+        "length": 98
+      },
+      "   entryIdx++;\n"
+    ]
   },
   {
     "start": 16413,

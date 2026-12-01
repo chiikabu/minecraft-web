@@ -988,7 +988,8 @@ public final class WebSimdKernels {
 		final int nx, final int ny, final int nz,
 		final DensityBuffer outputBuffer,
 		final DensityVolume volume,
-		final int startX, final int startY, final int startZ
+		final int startX, final int startY, final int startZ,
+		final boolean accumulate
 	) {
 		if (!MemoryUtil.LINEAR || !ready() || beardKernel == null || beardKernel.length < BEARD_KERNEL_FLOATS) {
 			return false;
@@ -1099,15 +1100,32 @@ public final class WebSimdKernels {
 		);
 
 		long op = beardOutPtr;
-		for (int iz = 0; iz < nz; iz++) {
-			int vz = startZ + iz;
-			for (int ix = 0; ix < nx; ix++) {
-				int baseIdx = volume.indexUnchecked(startX + ix, startY, vz);
-				for (int iy = 0; iy < ny; iy++) {
-					float v = MemoryUtil.memGetFloat(op);
-					op += 4L;
-					if (v != 0.0F) {
-						outputBuffer.set(baseIdx + iy, v);
+		float[] outArr = net.minecraft.world.level.levelgen.densityfunction.SamplerContext.web263RawValues(outputBuffer);
+		if (accumulate) {
+			for (int iz = 0; iz < nz; iz++) {
+				int vz = startZ + iz;
+				for (int ix = 0; ix < nx; ix++) {
+					int baseIdx = volume.indexUnchecked(startX + ix, startY, vz);
+					for (int iy = 0; iy < ny; iy++) {
+						float v = MemoryUtil.memGetFloat(op);
+						op += 4L;
+						if (v != 0.0F) {
+							outArr[baseIdx + iy] += v;
+						}
+					}
+				}
+			}
+		} else {
+			for (int iz = 0; iz < nz; iz++) {
+				int vz = startZ + iz;
+				for (int ix = 0; ix < nx; ix++) {
+					int baseIdx = volume.indexUnchecked(startX + ix, startY, vz);
+					for (int iy = 0; iy < ny; iy++) {
+						float v = MemoryUtil.memGetFloat(op);
+						op += 4L;
+						if (v != 0.0F) {
+							outArr[baseIdx + iy] = v;
+						}
 					}
 				}
 			}

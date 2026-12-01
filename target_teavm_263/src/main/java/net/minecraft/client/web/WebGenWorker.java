@@ -380,6 +380,10 @@ public final class WebGenWorker {
 				out.writeBoolean(true);
 				WebGenCodec.writeTerrain(out, chunk);
 			}
+			if (++d.jobsSinceGc >= 16) {
+				d.jobsSinceGc = 0;
+				d.randomState.garbageCollect();
+			}
 		} catch (Throwable e) {
 			out.release();
 			out = WebGenCodec.buf(128);
@@ -411,6 +415,7 @@ public final class WebGenWorker {
 		ProtoChunk currentChunk;
 		int currentX;
 		int currentZ;
+		int jobsSinceGc;
 	}
 
 	@JSFunctor

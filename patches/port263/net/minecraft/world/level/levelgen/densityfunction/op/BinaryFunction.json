@@ -1,5 +1,53 @@
 [
   {
+    "start": 237,
+    "delete": 0,
+    "insert": [
+      {
+        "copy": 237,
+        "length": 42
+      },
+      "Beardifier;\n"
+    ]
+  },
+  {
+    "start": 1014,
+    "delete": 0,
+    "insert": [
+      {
+        "copy": 928,
+        "length": 68
+      },
+      "SimpleDensityFunction;\n"
+    ]
+  },
+  {
+    "start": 1983,
+    "delete": 0,
+    "insert": [
+      {
+        "copy": 1744,
+        "length": 36
+      },
+      "left == SimpleDensityFunction.BEARDIFIER) {",
+      {
+        "copy": 4730,
+        "length": 41
+      },
+      "AddBeardifierSampler(right);",
+      {
+        "copy": 1743,
+        "length": 43
+      },
+      "== SimpleDensityFunction.BEARDIFIER) {",
+      {
+        "copy": 4730,
+        "length": 41
+      },
+      "AddBeardifierSampler(left);\n"
+    ]
+  },
+  {
     "start": 7602,
     "delete": 0,
     "insert": "            float[] out = SamplerContext.web263RawValues(outputBuffer);\n            float[] rightArr = SamplerContext.web263RawValues(rightBuffer);"
@@ -765,5 +813,37 @@
     "start": 16853,
     "delete": 2,
     "insert": "]"
+  },
+  {
+    "start": 17168,
+    "delete": 0,
+    "insert": [
+      "   private record AddBeardifierSampler(DensitySampler input",
+      {
+        "copy": 7218,
+        "length": 185
+      },
+      "input",
+      {
+        "copy": 7407,
+        "length": 45
+      },
+      "\n         Beardifier beardifier = context.getField(Beardifier.CONTEXT_KEY);\n         if (beardifier != null) {\n            beardifier.web263AddToVolume(outputBuffer, volume);",
+      {
+        "copy": 12791,
+        "length": 169
+      },
+      "base = this.input",
+      {
+        "copy": 12976,
+        "length": 56
+      },
+      "Beardifier beardifier = context.getField(Beardifier.CONTEXT_KEY);\n         return beardifier != null ? base + beardifier",
+      {
+        "copy": 17049,
+        "length": 46
+      },
+      ": base;\n      }\n   }\n\n"
+    ]
   }
 ]

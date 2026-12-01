@@ -102,6 +102,10 @@ public final class WebServerPump implements MinecraftServer.ServerLoopHost {
 				shuttingDown = false;
 			}
 		}
+		net.minecraft.util.profiling.metrics.MetricsRegistry.INSTANCE.clear();
+		net.minecraft.world.level.levelgen.feature.FeatureCountTracker.clearCounts();
+		net.minecraft.world.level.block.RedstoneTorchBlock.web263ClearRecentToggles();
+		net.minecraft.world.level.chunk.storage.SerializableChunkData.web263ClearBiomeLookupCache();
 	}
 
 	public static boolean drainIdle(final long budgetNanos) {

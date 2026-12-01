@@ -5,6 +5,28 @@
     "insert": "   }\n\n   public static float[] web263RawValues(final DensityBuffer buffer) {\n      return buffer.values;\n   }\n\n   public static DensityVolume web263SliceY(final DensityVolume volume, final int minYIndex, final int sliceSizeY) {\n      return new DensityVolume(\n         volume.sizeX(),\n         sliceSizeY,\n         volume.sizeZ(),\n         volume.minBlockX(),\n         volume.minBlockY() + minYIndex * volume.stepBlockY(),\n         volume.minBlockZ(),\n         volume.stepBlockX(),\n         volume.stepBlockY(),\n         volume.stepBlockZ()\n      );\n   }\n\n   public static void web263CopyYSlice(\n      final DensityBuffer src,\n      final int srcSizeY,\n      final int srcYOff,\n      final DensityBuffer dst,\n      final int dstSizeY,\n      final int dstYOff,\n      final int cols,\n      final int countY\n   ) {\n      if (countY <= 0 || cols <= 0) {\n         return;\n      }\n      float[] srcArr = src.values;\n      float[] dstArr = dst.values;\n      if (srcSizeY == dstSizeY && srcYOff == 0 && dstYOff == 0 && countY == srcSizeY) {\n         System.arraycopy(srcArr, 0, dstArr, 0, cols * countY);\n         return;\n      }\n      for (int c = 0, srcIdx = srcYOff, dstIdx = dstYOff; c < cols; c++, srcIdx += srcSizeY, dstIdx += dstSizeY) {\n         System.arraycopy(srcArr, srcIdx, dstArr, dstIdx, countY);\n      }\n"
   },
   {
+    "start": 1479,
+    "delete": 0,
+    "insert": [
+      "   }\n\n   public void web263CloseCaches(",
+      {
+        "copy": 2191,
+        "length": 34
+      },
+      "[] cells = this.cacheCells;\n      if (cells != null) {\n         for (int i = 0; i < cells.length; i++) {\n            ",
+      {
+        "copy": 2201,
+        "length": 32
+      },
+      "cells[i];\n            if (cell != null) {\n               ScopedDensityBuffer buf = cell.buffer;\n               if (buf != null) {\n                  cell.buffer = null;\n                  cell.volume = null;\n                  buf.close(",
+      {
+        "copy": 3440,
+        "length": 32
+      },
+      "   cell.valueKey = 0L;\n               cell.value = Float.NaN;\n            }\n         }\n      }\n"
+    ]
+  },
+  {
     "start": 2350,
     "delete": 0,
     "insert": "} else if (volume.size() == 0) {\n         return;\n      "
