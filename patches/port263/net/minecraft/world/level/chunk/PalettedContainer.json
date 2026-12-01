@@ -107,6 +107,38 @@
     ]
   },
   {
+    "start": 6161,
+    "delete": 0,
+    "insert": "PalettedContainer.Data<T> d = this.data;\n      "
+  },
+  {
+    "start": 6182,
+    "delete": 9,
+    "insert": "d"
+  },
+  {
+    "start": 6202,
+    "delete": 0,
+    "insert": [
+      "\n      BitStorage storage = d.storage;\n      if (storage instanceof ZeroBitStorage) {\n         if (storage.getSize() > 0) {\n            ",
+      {
+        "copy": 6355,
+        "length": 33
+      },
+      "0));\n         }\n         return;\n      }\n      if (storage instanceof SimpleBitStorage sbs) {\n         int palSize = palette.getSize();\n         if (sbs.getBits() <= 6 && palSize > 0 && palSize <= 64) {\n            long fullMask = palSize == 64 ? -1L : (1L << palSize) - 1L;\n            long used = sbs.web263UsedMask(fullMask);\n            while (used != 0L) {\n               int id = Long.numberOfTrailingZeros(used);\n               used &= used - 1L;\n              ",
+      {
+        "copy": 6354,
+        "length": 34
+      },
+      "id));\n            }\n            return;\n         }\n      }"
+    ]
+  },
+  {
+    "start": 6262,
+    "delete": 10,
+    "insert": ""
+  },
+  {
     "start": 7003,
     "delete": 0,
     "insert": [

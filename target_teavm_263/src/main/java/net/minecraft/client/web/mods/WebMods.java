@@ -1299,9 +1299,11 @@ public final class WebMods {
 			}
 			syncHasJavaModsFlag();
 			if (batchDepth > 0) {
+				batchPersistDirty = true;
 				batchSavesDirty = true;
 				batchNotifyDirty = true;
 			} else {
+				ModJarInspector.clearUnzipCache();
 				savePersistedState();
 				WebSaves.flush();
 				notifyChanged();
@@ -2404,7 +2406,11 @@ public final class WebMods {
 		return "mod_" + ModJarInspector.stemForPack(modFile) + "_data.zip";
 	}
 
+	@JSBody(script = "if (typeof window !== 'undefined' && window.EaglerMods) { window.EaglerMods._modListEpoch = (window.EaglerMods._modListEpoch | 0) + 1; }")
+	private static native void jsBumpModListEpoch();
+
 	private static void notifyChanged() {
+		jsBumpModListEpoch();
 		Runnable r = onChanged;
 		if (r != null) {
 			r.run();
@@ -3027,6 +3033,9 @@ public final class WebMods {
 		+ "var hudItems = {};"
 		+ "var currentOwner = null;"
 		+ "var hudRoot = null;"
+		+ "var hudObserver = null;"
+		+ "var hudObservedEl = null;"
+		+ "var hudLastL = ''; var hudLastT = ''; var hudLastW = ''; var hudLastH = '';"
 		+ "var suppressListenerNotify = false;"
 		+ "var livePlayer = {"
 		+ "  name: '', x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,"
@@ -3067,6 +3076,16 @@ public final class WebMods {
 		+ "    try { fnOnListenersChanged(); } catch (e) {}"
 		+ "  }"
 		+ "}"
+		+ "function attachHudObserver() {"
+		+ "  var c = document.getElementById('game_frame');"
+		+ "  if (!c || c === hudObservedEl || typeof ResizeObserver !== 'function') { return; }"
+		+ "  try {"
+		+ "    if (!hudObserver) { hudObserver = new ResizeObserver(syncHudBounds); }"
+		+ "    if (hudObservedEl) { hudObserver.unobserve(hudObservedEl); }"
+		+ "    hudObserver.observe(c);"
+		+ "    hudObservedEl = c;"
+		+ "  } catch (e) {}"
+		+ "}"
 		+ "function ensureHudRoot() {"
 		+ "  if (hudRoot && document.body.contains(hudRoot)) { return hudRoot; }"
 		+ "  var el = document.getElementById('eagler-mods-hud');"
@@ -3085,18 +3104,28 @@ public final class WebMods {
 		+ "    document.body.appendChild(el);"
 		+ "  }"
 		+ "  hudRoot = el;"
+		+ "  hudLastL = ''; hudLastT = ''; hudLastW = ''; hudLastH = '';"
+		+ "  attachHudObserver();"
 		+ "  syncHudBounds();"
 		+ "  return hudRoot;"
 		+ "}"
 		+ "function syncHudBounds() {"
 		+ "  if (!hudRoot) { return; }"
 		+ "  var c = document.getElementById('game_frame');"
-		+ "  if (!c) { hudRoot.style.left = '0'; hudRoot.style.top = '0'; hudRoot.style.width = '100%'; hudRoot.style.height = '100%'; return; }"
-		+ "  var r = c.getBoundingClientRect();"
-		+ "  hudRoot.style.left = Math.round(r.left) + 'px';"
-		+ "  hudRoot.style.top = Math.round(r.top) + 'px';"
-		+ "  hudRoot.style.width = Math.round(r.width) + 'px';"
-		+ "  hudRoot.style.height = Math.round(r.height) + 'px';"
+		+ "  var l, t, w, h;"
+		+ "  if (!c) { l = '0'; t = '0'; w = '100%'; h = '100%'; }"
+		+ "  else {"
+		+ "    if (c !== hudObservedEl) { attachHudObserver(); }"
+		+ "    var r = c.getBoundingClientRect();"
+		+ "    l = Math.round(r.left) + 'px';"
+		+ "    t = Math.round(r.top) + 'px';"
+		+ "    w = Math.round(r.width) + 'px';"
+		+ "    h = Math.round(r.height) + 'px';"
+		+ "  }"
+		+ "  if (l !== hudLastL) { hudRoot.style.left = l; hudLastL = l; }"
+		+ "  if (t !== hudLastT) { hudRoot.style.top = t; hudLastT = t; }"
+		+ "  if (w !== hudLastW) { hudRoot.style.width = w; hudLastW = w; }"
+		+ "  if (h !== hudLastH) { hudRoot.style.height = h; hudLastH = h; }"
 		+ "}"
 		+ "window.addEventListener('resize', syncHudBounds);"
 		+ "document.addEventListener('fullscreenchange', syncHudBounds);"
@@ -3141,7 +3170,6 @@ public final class WebMods {
 		+ "      } else { n.textContent = opts.html; }"
 		+ "    } catch (e) { n.textContent = opts.html; }"
 		+ "  } else { n.textContent = opts.text == null ? '' : String(opts.text); }"
-		+ "  syncHudBounds();"
 		+ "  return key;"
 		+ "}"
 		+ "function removeHudItem(id) {"
@@ -3327,6 +3355,7 @@ public final class WebMods {
 		+ "  version: '1.0.0',"
 		+ "  apiVersion: 1,"
 		+ "  minecraftVersion: '26.3',"
+		+ "  _modListEpoch: 0,"
 		+ "  _liveState: liveState,"
 		+ "  _livePlayer: livePlayer,"
 		+ "  _liveWorld: liveWorld,"

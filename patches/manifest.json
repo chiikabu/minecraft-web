@@ -1968,7 +1968,7 @@
         {
           "path": "port263/java/net/minecraft/server/level/ChunkMap.java",
           "edits": "port263/net/minecraft/server/level/ChunkMap.json",
-          "sha256": "69f22db342c7957afa4e4795a24b5239a6fbf8ac17d682683c87d2f9634fc6c8"
+          "sha256": "dff710b4412c04d325cbe1ee8e238641862d1678e0104957853129d7bb1fae1f"
         }
       ]
     },
@@ -2549,7 +2549,7 @@
         {
           "path": "port263/java/net/minecraft/world/level/biome/BiomeManager.java",
           "edits": "port263/net/minecraft/world/level/biome/BiomeManager.json",
-          "sha256": "fefe7557deb4ab098951d682ccce9749dceca4726c8548b765b97abfbc27a837"
+          "sha256": "a805777b4806e363a8f9e11f355e414d8ef3a02e8e9ba41bc3c5f4107d7f18f0"
         }
       ]
     },
@@ -2737,7 +2737,7 @@
         {
           "path": "port263/java/net/minecraft/world/level/chunk/PalettedContainer.java",
           "edits": "port263/net/minecraft/world/level/chunk/PalettedContainer.json",
-          "sha256": "c5fe375b26f7f235eb9b549c63ff21dd4b0a27e15b425f70f3e28824da0767b6"
+          "sha256": "955549fbe2f069f56de89d8f5502d2951671fb8911b3c4712add668f14a1b8b6"
         }
       ]
     },
@@ -2830,7 +2830,7 @@
         {
           "path": "port263/java/net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.java",
           "edits": "port263/net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.json",
-          "sha256": "e6f701da5d4f4279d482651b9e7e2225e204cc724fede30487197ffe608d203c"
+          "sha256": "28c17961fca9e3c0f8ed019ff25badc631ba82c3efe3b9049dceedb459e84358"
         }
       ]
     },
@@ -2962,7 +2962,7 @@
         {
           "path": "target_teavm_263/src/main/java/net/minecraft/world/level/levelgen/material/MaterialSystem.java",
           "edits": "twins/net/minecraft/world/level/levelgen/material/MaterialSystem.json",
-          "sha256": "40332d4e5c1f85d6195ab61cabd5dc8bcce219f726adf32c3b4fc92da569f991"
+          "sha256": "a88bc84ddc92bc246cbd215178f0a07c58a3c93b4bca862f81b5b5b2ec8f7c0d"
         }
       ]
     },

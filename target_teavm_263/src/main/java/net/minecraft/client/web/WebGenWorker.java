@@ -215,15 +215,31 @@ public final class WebGenWorker {
 		final int dMinSectionY = d.minSectionY;
 		final int dQuartMinY = d.quartMinY;
 		final int dQuartMaxY = d.quartMaxY;
-		d.biomes = new BiomeManager((qx, qy, qz) -> {
-			int cx = QuartPos.toSection(qx) - d.currentX + 1;
-			int cz = QuartPos.toSection(qz) - d.currentZ + 1;
-			if (cx < 0 || cx > 2 || cz < 0 || cz > 2 || (cx == 1 && cz == 1)) {
-				return d.currentChunk.getNoiseBiome(qx, qy, qz);
+		d.biomes = new BiomeManager(new BiomeManager.Web263SectionBiomeResolver() {
+			@Override
+			public Holder<Biome> getNoiseBiome(final int qx, final int qy, final int qz) {
+				int cx = QuartPos.toSection(qx) - d.currentX + 1;
+				int cz = QuartPos.toSection(qz) - d.currentZ + 1;
+				if (cx < 0 || cx > 2 || cz < 0 || cz > 2 || (cx == 1 && cz == 1)) {
+					return d.currentChunk.getNoiseBiome(qx, qy, qz);
+				}
+				int clampedY = Mth.clamp(qy, dQuartMinY, dQuartMaxY);
+				int secIdx = (clampedY >> 2) - dMinSectionY;
+				return neighborBiomes[(cz * 3 + cx) * dSectionCount + secIdx].get(qx & 3, clampedY & 3, qz & 3);
 			}
-			int clampedY = Mth.clamp(qy, dQuartMinY, dQuartMaxY);
-			int secIdx = (clampedY >> 2) - dMinSectionY;
-			return neighborBiomes[(cz * 3 + cx) * dSectionCount + secIdx].get(qx & 3, clampedY & 3, qz & 3);
+
+			@Override
+			public Holder<Biome> web263SingleSectionBiome(final int chunkX, final int chunkZ, final int quartY) {
+				int cx = chunkX - d.currentX + 1;
+				int cz = chunkZ - d.currentZ + 1;
+				if (cx < 0 || cx > 2 || cz < 0 || cz > 2 || (cx == 1 && cz == 1)) {
+					return d.currentChunk.web263SingleSectionBiome(quartY);
+				}
+				int clampedY = Mth.clamp(quartY, dQuartMinY, dQuartMaxY);
+				int secIdx = (clampedY >> 2) - dMinSectionY;
+				PalettedContainer<Holder<Biome>> c = neighborBiomes[(cz * 3 + cx) * dSectionCount + secIdx];
+				return c.bitsPerEntry() == 0 ? c.get(0, 0, 0) : null;
+			}
 		}, d.biomeSeed);
 		d.biomes.enablePositionCache();
 		d.possibleBiomes = new ReferenceOpenHashSet<>(32);

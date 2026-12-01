@@ -11490,6 +11490,7 @@
 			_deferInvalidate: false,
 			compiledMethodCount: 0,
 			currentModId: null,
+			_modsEpoch: 0,
 			__bridgeInstalled: false,
 
 			parseMethodDescriptor,
@@ -14426,7 +14427,8 @@
 						const target = args[0];
 						const parts = new Array(getters.length);
 						for (let i = 0; i < getters.length; i++) {
-							const v = getters[i] ? this._invokeMethodHandle(getters[i], [target], null, null) : null;
+							const g = getters[i];
+							const v = !g ? null : (g.referenceKind === 1 ? this.getField(target, g.owner, g.name, g.descriptor) : this._invokeMethodHandle(g, [target], null, null));
 							parts[i] = (compNames[i] || ("f" + i)) + "=" + this.jvmToString(v, compDescs[i]);
 						}
 						return om.simple + "[" + parts.join(", ") + "]";
@@ -14438,8 +14440,9 @@
 						if (b == null || this._getClassName(a) !== this._getClassName(b)) return 0;
 						for (let i = 0; i < getters.length; i++) {
 							const d = compDescs[i];
-							const va = getters[i] ? this._invokeMethodHandle(getters[i], [a], null, null) : null;
-							const vb = getters[i] ? this._invokeMethodHandle(getters[i], [b], null, null) : null;
+							const g = getters[i];
+							const va = !g ? null : (g.referenceKind === 1 ? this.getField(a, g.owner, g.name, g.descriptor) : this._invokeMethodHandle(g, [a], null, null));
+							const vb = !g ? null : (g.referenceKind === 1 ? this.getField(b, g.owner, g.name, g.descriptor) : this._invokeMethodHandle(g, [b], null, null));
 							if (d === "F" || d === "D") {
 								if (!Object.is(va, vb)) return 0;
 								continue;
@@ -14466,7 +14469,8 @@
 						let h = 0;
 						for (let i = 0; i < getters.length; i++) {
 							const d = compDescs[i];
-							const v = getters[i] ? this._invokeMethodHandle(getters[i], [target], null, null) : null;
+							const g = getters[i];
+							const v = !g ? null : (g.referenceKind === 1 ? this.getField(target, g.owner, g.name, g.descriptor) : this._invokeMethodHandle(g, [target], null, null));
 							let ch = 0;
 							if (d === "Z") ch = v ? 1231 : 1237;
 							else if (d === "F") ch = javaFloatHashCode(v);
@@ -14742,6 +14746,7 @@
 				if (classesChanged) {
 					invalidateCaches();
 				}
+				this._modsEpoch = (this._modsEpoch | 0) + 1;
 			},
 
 			_trackSubMod(parentModId, subModId) {
@@ -14827,6 +14832,7 @@
 	let sharedRuntime = null;
 	const loadedModsById = new Map();
 	const loadedModsByFilename = new Map();
+	let modsEpoch = 0;
 
 	const SKIP_JIJ_PATTERNS = /^(?:netty|lwjgl|jna|kotlin-stdlib|kotlinx-|scala-library|guava|fastutil|org\.ow2\.asm|asm-|sponge-mixin|mixinextras|log4j|slf4j|gson-|commons-)/i;
 	const MAX_JIJ_BYTES = 2 * 1024 * 1024;
@@ -15094,6 +15100,7 @@
 							};
 							if (!rt.mods.has(subInfo.id)) {
 								rt.mods.set(subInfo.id, subInfo);
+								rt._modsEpoch = (rt._modsEpoch | 0) + 1;
 								if (typeof rt._trackSubMod === "function") rt._trackSubMod(modId, subInfo.id);
 							}
 							if (ij.entrypoints) rt._registerModEntrypoints(subInfo, ij.entrypoints);
@@ -15241,6 +15248,7 @@
 		// Register mod metadata and custom entrypoints before running entrypoints
 		const selfModInfo = { id: modId, name: modName, version: modVersion, description: modDesc };
 		rt.mods.set(modId, selfModInfo);
+		rt._modsEpoch = (rt._modsEpoch | 0) + 1;
 		if (modJson && modJson.entrypoints) {
 			rt._registerModEntrypoints(selfModInfo, modJson.entrypoints);
 		}
@@ -15263,6 +15271,7 @@
 		};
 		loadedModsById.set(modId, modRecord);
 		loadedModsByFilename.set(safeFilename, modRecord);
+		modsEpoch = (modsEpoch + 1) | 0;
 
 		try {
 			// Run preLaunch entrypoints before mixin attachment (matches Fabric Loader lifecycle)
@@ -15350,6 +15359,7 @@
 
 		loadedModsById.set(modId, modRecord);
 		loadedModsByFilename.set(safeFilename, modRecord);
+		modsEpoch = (modsEpoch + 1) | 0;
 		return modRecord;
 	}
 
@@ -15363,6 +15373,7 @@
 		}
 		loadedModsById.delete(rec.id);
 		loadedModsByFilename.delete(rec.filename);
+		modsEpoch = (modsEpoch + 1) | 0;
 		return true;
 	}
 
@@ -15373,6 +15384,10 @@
 
 	function listTranslatedMods() {
 		return Array.from(loadedModsById.values());
+	}
+
+	function getModsEpoch() {
+		return modsEpoch;
 	}
 
 	function dispatchHook(hookName, ctx) {
@@ -15399,6 +15414,7 @@
 		unloadMod,
 		getModReport,
 		listTranslatedMods,
+		getModsEpoch,
 		dispatchHook,
 		hasHook,
 		hasAnyHooks

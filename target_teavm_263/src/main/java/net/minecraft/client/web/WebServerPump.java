@@ -58,6 +58,7 @@ public final class WebServerPump implements MinecraftServer.ServerLoopHost {
 
 	public static void install() {
 		MinecraftServer.loopHost = new WebServerPump();
+		net.minecraft.server.level.ChunkMap.web263SingleThreaded = true;
 		if (net.minecraft.world.level.levelgen.structure.templatesystem.loader.TemplateSource.gzipInflater == null) {
 			net.minecraft.world.level.levelgen.structure.templatesystem.loader.TemplateSource.gzipInflater = WebInflate::gzip;
 		}
